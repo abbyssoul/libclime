@@ -22,8 +22,6 @@
 #ifndef CLIME_PARSER_HPP
 #define CLIME_PARSER_HPP
 
-#include "errorCategory.hpp"
-
 #include <solace/stringView.hpp>
 #include <solace/result.hpp>
 
@@ -39,6 +37,8 @@
 
 
 namespace clime {
+
+using Error = Solace::Error;
 
 /**
  * Command line parser
@@ -421,13 +421,7 @@ public:
      * @return Result of parsing: Either a pointer to the parser or an error.
      */
 	Solace::Result<ParseResult, Error>
-    parse(int argc, const char* argv[]) const {
-        if (argc < 0) {
-			return makeParserError(ParserError::InvalidNumberOfArgs, "Number of arguments can not be negative");
-        }
-
-        return parse(Solace::arrayView(argv, static_cast<size_t>(argc)));
-    }
+	parse(int argc, const char* argv[]) const;
 
     /**
      * Parse command line arguments and process all the flags.

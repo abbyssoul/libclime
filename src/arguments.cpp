@@ -22,6 +22,8 @@
 #include "clime/parser.hpp"
 #include "clime/parseUtils.hpp"
 
+#include "errorCategory.hpp"
+
 
 using namespace Solace;
 using namespace clime;

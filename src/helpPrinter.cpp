@@ -22,6 +22,8 @@
 #include "clime/utils.hpp"
 #include "clime/parseUtils.hpp"
 
+#include "errorCategory.hpp"
+
 #include <solace/posixErrorDomain.hpp>
 #include <solace/output_utils.hpp>
 
@@ -46,10 +48,11 @@ void formatOption(std::ostream& output, char prefixChar, Parser::Option const& o
             s << ", ";
         }
 
+		s << prefixChar;
         if (optName.length() == 1) {
-            s << prefixChar << optName;
+			s << optName;
         } else {
-            s << prefixChar << prefixChar << optName;
+			s << prefixChar << optName;
         }
 
         chained = true;

@@ -20,7 +20,8 @@
 *******************************************************************************/
 
 #include "clime/parseUtils.hpp"
-#include "clime/errorCategory.hpp"
+
+#include "errorCategory.hpp"
 
 #include <cstring>
 #include <cstdlib>
@@ -37,11 +38,6 @@ using namespace clime;
 
 namespace /* anonymous */ {
 
-auto conversionError(StringLiteral mgs, StringView) noexcept {
-	return makeParserError(ParserError::OptionParsing, mgs);
-}
-
-
 template<typename T, bool isSigned = std::is_signed<T>::value>
 struct Longest { };
 
@@ -57,16 +53,16 @@ struct Longest<T, true> {
         auto const result = strtoll(value.data(), &pEnd, 0);
 
         if ((errno == ERANGE && (result == LLONG_MAX || result == LLONG_MIN)) || (errno != 0 && result == 0)) {
-			return conversionError("Value is outside of int64 range", value);
+			return makeParserError(ParserError::OptionParsing, "Value is outside of int64 range");
         }
 
 		if (!pEnd || pEnd == value.data()) {  // No conversion has been done
-			return conversionError("Not a valid integer", value);
+			return makeParserError(ParserError::OptionParsing, "Not a valid integer");
 		}
 
         if (result > std::numeric_limits<T>::max() ||
             result < std::numeric_limits<T>::min())
-			return conversionError("Value is outside of range", value);
+			return makeParserError(ParserError::OptionParsing, "Value is outside of range");
 
 		return Ok(narrow_cast<T>(result));
 	}
@@ -84,16 +80,16 @@ struct Longest<T, false> {
         auto const result = strtoull(value.data(), &pEnd, 0);
 
         if ((errno == ERANGE && (result == ULLONG_MAX)) || (errno != 0 && result == 0)) {
-			return conversionError("Value is outside of uint64 range", value);
+			return makeParserError(ParserError::OptionParsing, "Value is outside of uint64 range");
         }
 
 		if (!pEnd || pEnd == value.data()) {  // No conversion has been done
-			return conversionError("Not a valid integer", value);
+			return makeParserError(ParserError::OptionParsing, "Not a valid integer");
 		}
 
         if (result > std::numeric_limits<T>::max() ||
             result < std::numeric_limits<T>::min())
-			return conversionError("Value is outside of range", value);
+			return makeParserError(ParserError::OptionParsing, "Value is outside of range");
 
 		// Note: Cast is safe as value range is checked above
 		return Ok(narrow_cast<T>(result));
@@ -116,7 +112,7 @@ clime::tryParseBoolean(StringView value) noexcept {
         return Ok(false);
     }
 
-	return conversionError("Not a valid boolean value", value);
+	return makeParserError(ParserError::OptionParsing, "Not a valid boolean value");
 }
 
 Result<int8, Error>

@@ -39,13 +39,13 @@ struct MultivalueParser {
 		: _parseValue{Solace::mv(parser)}
 	{}
 
-	auto parseOption(Solace::StringView value) {
+	auto parseValueList(Solace::StringView value) {
 		using namespace Solace;
 		using size_type = StringView::size_type;
 		Result<std::vector<Value>, Error> result{types::okTag, in_place};
 
-		auto& values = *result;
-		value.split(",", [&result, &values, this](StringView split, size_type i, size_type count) {
+		auto& resultValues = *result;
+		value.split(",", [&result, &resultValues, this](StringView split, size_type i, size_type count) {
 			if (!result)
 				return;
 
@@ -55,11 +55,11 @@ struct MultivalueParser {
 				return;
 			}
 
-			if (i == 0 && count != 0 && values.empty()) {
-				values.reserve(count);
+			if (i == 0 && count != 0 && resultValues.empty()) {
+				resultValues.reserve(count);
 			}
 
-			values.emplace_back(*rest);
+			resultValues.emplace_back(*rest);
 		});
 
 		return result;
@@ -67,7 +67,7 @@ struct MultivalueParser {
 
 	Solace::Optional<Error>
 	operator() (Solace::Optional<Solace::StringView> const& value, clime::Parser::Context const& /*cntx*/) {
-		auto res = parseOption(*value);
+		auto res = parseValueList(*value);
 		if (!res) {
 			return res.moveError();
 		}

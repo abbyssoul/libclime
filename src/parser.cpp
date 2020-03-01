@@ -22,6 +22,8 @@
 #include "clime/parser.hpp"
 #include "clime/utils.hpp"
 
+#include "errorCategory.hpp"
+
 #include <solace/posixErrorDomain.hpp>
 #include <solace/output_utils.hpp>
 
@@ -270,4 +272,14 @@ Parser::parse(Solace::ArrayView<const char*> args) const {
                             1,
                             args[0],
                             *this});
+}
+
+
+Result<Parser::ParseResult, Error>
+Parser::parse(int argc, const char* argv[]) const {
+	if (argc < 0) {
+		return makeParserError(ParserError::InvalidNumberOfArgs, "Number of arguments can not be negative");
+	}
+
+	return parse(Solace::arrayView(argv, static_cast<size_t>(argc)));
 }

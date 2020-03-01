@@ -38,11 +38,11 @@ TEST(TestMultivalueParser, parseSingleValue) {
 	AtomValue expectedProtocols[] = { kProtocolTCP, kProtocolUnix, kProtocolTCP };
 
 	auto parser = extras::MultivalueParser<DialString, decltype(&tryParseDailString)>{&tryParseDailString};
-	auto result = parser.parseOption("tcp:localhost:1,unix:localhost:2,tcp:localhost:3");
+	auto result = parser.parseValueList("tcp:localhost:1,unix:localhost:2,tcp:localhost:3");
 	EXPECT_TRUE(result.isOk());
 
 	auto& values = *result;
-	EXPECT_EQ(3, values.size());
+	EXPECT_EQ(3U, values.size());
 
 	for (Parser::Context::size_type i = 0; i < 3; ++i) {
 		EXPECT_EQ(expectedProtocols[i], values[i].protocol);
@@ -67,7 +67,7 @@ TEST(TestMultivalueParser, parseList) {
 	}
 
 	EXPECT_TRUE(parser.hasValues());
-	EXPECT_EQ(4, parser.values.size());
+	EXPECT_EQ(4U, parser.values.size());
 
 	for (Parser::Context::size_type i = 0; i < 4; ++i) {
 		EXPECT_EQ(expectedProtocols[i], parser.values[i].protocol);
