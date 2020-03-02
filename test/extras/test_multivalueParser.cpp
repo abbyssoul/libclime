@@ -34,7 +34,7 @@ TEST(TestMultivalueParser, emptyParserHasNoValues) {
 	EXPECT_FALSE(parser.hasValues());
 }
 
-TEST(TestMultivalueParser, parseSingleValue) {
+TEST(TestMultivalueParser, parseValidValueList) {
 	AtomValue expectedProtocols[] = { kProtocolTCP, kProtocolUnix, kProtocolTCP };
 
 	auto parser = extras::MultivalueParser<DialString, decltype(&tryParseDailString)>{&tryParseDailString};
@@ -47,6 +47,21 @@ TEST(TestMultivalueParser, parseSingleValue) {
 	for (Parser::Context::size_type i = 0; i < 3; ++i) {
 		EXPECT_EQ(expectedProtocols[i], values[i].protocol);
 	}
+}
+
+
+TEST(TestMultivalueParser, parseValueListWithInvalidValue) {
+	auto parser = extras::MultivalueParser<DialString, decltype(&tryParseDailString)>{&tryParseDailString};
+	auto result = parser.parseValueList("tcp:localhost:1,ipCrazyAtom:knowhere,tcp:localhost:3");
+	EXPECT_TRUE(result.isError());
+}
+
+
+TEST(TestMultivalueParser, parseEmptyListIsOk) {
+	auto parser = extras::MultivalueParser<DialString, decltype(&tryParseDailString)>{&tryParseDailString};
+	auto result = parser.parseValueList("");
+	EXPECT_TRUE(result.isOk());
+	EXPECT_EQ(0U, result.unwrap().size());
 }
 
 
@@ -69,6 +84,38 @@ TEST(TestMultivalueParser, parseList) {
 	EXPECT_TRUE(parser.hasValues());
 	EXPECT_EQ(4U, parser.values.size());
 
+	for (Parser::Context::size_type i = 0; i < 4; ++i) {
+		EXPECT_EQ(expectedProtocols[i], parser.values[i].protocol);
+	}
+}
+
+TEST(TestMultivalueParser, parseRepeatedOption) {
+	auto parser = extras::MultivalueParser<DialString, decltype(&tryParseDailString)>{&tryParseDailString};
+
+	AtomValue expectedProtocols[] = { kProtocolTCP, kProtocolUDP, kProtocolUnix, kProtocolTCP };
+	const char* argv[] = {"test",
+		"-H", "tcp:localhost:1,udp:10.0.0.3:123",
+		"-o",
+		"-H", "unix:localhost:2",
+		"--host", "tcp:localhost:3"
+	};
+
+	bool phonyOption;
+	auto cliParse = Parser("test_app", {
+							   {{"o"}, "phony option", &phonyOption},
+						 {{"H", "host"}, "repeatable option",
+						  clime::Parser::ArgumentValue::Required, std::ref(parser)}
+					 })
+			.parse(arrayView(argv));
+
+	if (!cliParse) {
+		FAIL() << cliParse.getError();
+	}
+	ASSERT_TRUE(cliParse.isOk());
+
+	EXPECT_TRUE(parser.hasValues());
+
+	ASSERT_EQ(4U, parser.values.size());
 	for (Parser::Context::size_type i = 0; i < 4; ++i) {
 		EXPECT_EQ(expectedProtocols[i], parser.values[i].protocol);
 	}
