@@ -1,0 +1,10 @@
+PROJECT_NAME           = libclime
+OUTPUT_DIRECTORY       = docs
+INPUT                  = include
+FILE_PATTERNS          = *.hpp
+RECURSIVE              = YES
+QUIET                  = YES
+WARN_IF_DOC_ERROR      = YES
+GENERATE_LATEX         = NO
+WARN_IF_UNDOCUMENTED   = NO
+WARN_AS_ERROR          = YES

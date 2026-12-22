@@ -18,15 +18,20 @@
  * @file: test/test_parser.cpp
  * @author: abbyssoul
 *******************************************************************************/
-#include <clime/parser.hpp>  // Class being tested
-#include <clime/parseUtils.hpp>
+#include <clime/parser.hpp>	 // Class being tested
+#include <clime/utils.hpp>
+#include <textparse/parse.hpp>
 
 #include <solace/posixErrorDomain.hpp>
 #include <solace/output_utils.hpp>
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <functional>  // std::ref
+#include <sstream>
+#include <type_traits>
+#include <utility>
 
 
 using namespace Solace;
@@ -624,29 +629,29 @@ TEST_F(TestCommandlineParser, testRepeatingOptionsCustomHandler) {
                             nullptr};
 
 	Parser("something-awesome")
-			.options({
-				{{"i", "intValue"}, "Value", Parser::ArgumentValue::Required,
-                        [&vValue](const Optional<StringView>& value, const Parser::Context&) -> Optional<Error>{
-                            auto res = tryParse<int>(value.get());
-                            if (res) {
-                                vValue += res.unwrap();
-                                return none;
-                            } else {
-                                return Optional<Error>(res.moveError());
-                            }
-						}},
-				{{"v"}, "Useless value", &unusedValue}
-			})
-            .parse(countArgc(argv), argv)
-            .then([&parsedSuccessully](Parser::ParseResult&&) {parsedSuccessully = true; })
-            .orElse([&parsedSuccessully](Error&& e) {
-                    parsedSuccessully = false;
+		.options({{{"i", "intValue"},
+				   "Value",
+				   Parser::ArgumentValue::Required,
+				   [&vValue](const Optional<StringView>& value, const Parser::Context&) -> Optional<Error> {
+					   auto res = textparse::parse<int>(value.get());
+					   if (res) {
+						   vValue += res.unwrap();
+						   return none;
+					   } else {
+						   return Optional<Error>(res.moveError());
+					   }
+				   }},
+				  {{"v"}, "Useless value", &unusedValue}})
+		.parse(countArgc(argv), argv)
+		.then([&parsedSuccessully](Parser::ParseResult&&) { parsedSuccessully = true; })
+		.orElse([&parsedSuccessully](Error&& e) {
+			parsedSuccessully = false;
 
-                    FAIL() << e;
-                });
+			FAIL() << e;
+		});
 
-    EXPECT_TRUE(parsedSuccessully);
-    EXPECT_EQ(918 + 32 + 17, vValue);
+	EXPECT_TRUE(parsedSuccessully);
+	EXPECT_EQ(918 + 32 + 17, vValue);
 }
 
 TEST_F(TestCommandlineParser, testRepeatingOptionsWithDifferentType) {
@@ -1281,4 +1286,169 @@ TEST_F(TestCommandlineParser, valueWithTrailingCharactersIsAnError) {
 				.options({{{"ratio"}, "Ratio", &ratio}})
 				.parse(countArgc(floatArgv), floatArgv)
 				.isError());
+}
+
+
+TEST_F(TestCommandlineParser, trailingRequiresAllFixedArgumentsBeforeWriting) {
+	auto					   first	  = StringView{};
+	auto					   second	  = StringView{};
+	auto					   last		  = StringView{};
+	Parser::Argument const	   args[]	  = {{"a", "First", &first}, {"b", "Second", &second}, {"*", "Rest", &last}};
+	Parser::CommandEntry const commands[] = {{"run", {"Run", args, []() -> Result<void, Error> { return Ok(); }}}};
+	char const*				   argv[]	  = {"app", "run", "one", "two", "three"};
+	for (int count = 0; count <= 3; ++count) {
+		EXPECT_EQ(count >= 2, Parser{"app"}.arguments(args).parse(count + 1, argv + 1).isOk());
+		EXPECT_EQ(count >= 2, Parser{"app"}.commands(commands).parse(count + 2, argv).isOk());
+		if (count < 2) {
+			EXPECT_TRUE(first.empty());
+		}
+		EXPECT_EQ(count == 3, !last.empty());
+	}
+	EXPECT_EQ(StringView{"one"}, first);
+	EXPECT_EQ(StringView{"two"}, second);
+	EXPECT_EQ(StringView{"three"}, last);
+	EXPECT_TRUE(Parser{"app"}.arguments({{"*", "Rest", &last}}).parse(0, nullptr).isOk());
+}
+
+
+TEST_F(TestCommandlineParser, forbiddenAttachedValuesNeverInvokeCallback) {
+	auto				 calls	   = 0;
+	Parser::Option const options[] = {{{"g", "go"},
+									   "Go",
+									   Parser::ArgumentValue::NotRequired,
+									   [&calls](Optional<StringView> const&, Parser::Context const&) {
+										   ++calls;
+										   return none;
+									   }}};
+	for (auto const token : {"--go=abc", "--go=", "-g="}) {
+		char const* argv[] = {"app", token};
+		EXPECT_TRUE(Parser{"app"}.options(options).parse(arrayView(argv)).isError());
+	}
+	EXPECT_EQ(0, calls);
+}
+
+
+TEST_F(TestCommandlineParser, ambiguousAliasHasNoSideEffects) {
+	auto		first  = false;
+	auto		second = false;
+	char const* argv[] = {"app", "-x"};
+	auto const	result =
+		Parser{"app"}.options({{{"x", "one"}, "One", &first}, {{"x", "two"}, "Two", &second}}).parse(arrayView(argv));
+	EXPECT_TRUE(result.isError());
+	EXPECT_FALSE(first);
+	EXPECT_FALSE(second);
+}
+
+
+TEST_F(TestCommandlineParser, rejectsMalformedAndOversizedTokens) {
+	static char oversized[StringView::MaxSize + 2];
+	std::fill_n(oversized, StringView::MaxSize + 1, 'x');
+	int32				   count	 = 0;
+	auto				   target	 = StringView{};
+	Parser::Option const   options[] = {{{"count"}, "Count", &count}};
+	Parser::Argument const args[]	 = {{"file", "File", &target}};
+	auto				   parser	 = Parser{"app"};
+	parser.options(options).arguments(args);
+	EXPECT_TRUE(parser.parse(1, nullptr).isError());
+	for (auto const bad : {static_cast<char const*>(nullptr), static_cast<char const*>(oversized)}) {
+		char const* argv[] = {bad, "--count", bad, bad};
+		EXPECT_TRUE(parser.parse(1, argv).isError());
+		argv[0] = "app";
+		EXPECT_TRUE(parser.parse(3, argv).isError());
+		argv[2] = "1";
+		EXPECT_TRUE(parser.parse(4, argv).isError());
+	}
+	oversized[StringView::MaxSize] = '\0';
+	char const* valid[]			   = {"app", oversized};
+	EXPECT_TRUE(parser.parse(arrayView(valid)).isOk());
+	EXPECT_EQ(StringView::MaxSize, target.size());
+}
+
+
+namespace {
+
+template <typename T, typename = void>
+constexpr bool CanPrintVersion = false;
+
+template <typename T>
+constexpr bool CanPrintVersion<T, std::void_t<decltype(Parser::printVersion("app", std::declval<T>()))>> = true;
+
+template <typename T, typename = void>
+constexpr bool CanPrintVersionCmd = false;
+
+template <typename T>
+constexpr bool CanPrintVersionCmd<T, std::void_t<decltype(Parser::printVersionCmd("app", std::declval<T>()))>> = true;
+
+static_assert(CanPrintVersion<Version const&> && CanPrintVersionCmd<Version const&>);
+static_assert(!CanPrintVersion<Version> && !CanPrintVersionCmd<Version>);
+static_assert(!CanPrintVersion<Version const> && !CanPrintVersionCmd<Version const>);
+static_assert(!std::is_constructible_v<VersionPrinter, StringView, Version&&>);
+
+}  // namespace
+
+
+TEST_F(TestCommandlineParser, helpCommandWritesToSelectedStreamOnInvocation) {
+	auto					   output	  = std::ostringstream{};
+	auto					   parser	  = Parser{"App description"};
+	Parser::CommandEntry const commands[] = {Parser::printHelpCmd("demo", parser, output)};
+	char const*				   argv[]	  = {"app", "help"};
+	auto const				   action	  = parser.commands(commands).parse(arrayView(argv));
+	ASSERT_TRUE(action.isOk());
+	EXPECT_TRUE(output.str().empty());
+	ASSERT_TRUE((*action)().isOk());
+	EXPECT_EQ(0U, output.str().find("Usage: demo <command>\nApp description\nCommands:\n"));
+	EXPECT_NE(std::string::npos, output.str().find("Print help"));
+}
+
+
+TEST_F(TestCommandlineParser, diagnosticsPreserveNameValueIndexAndCause) {
+	uint8				   count	 = 0;
+	auto				   verbose	 = false;
+	Parser::Option const   options[] = {{{"n"}, "Count", &count}, {{"v"}, "Verbose", &verbose}};
+	Parser::Argument const args[]	 = {{"port", "Port", &count}};
+	auto				   parser	 = Parser{"app"};
+	parser.options(options).arguments(args);
+	char const* separate[] = {"app", "-v", "-n", "256"};
+	auto const	overflow   = parser.parseDetailed(arrayView(separate));
+	ASSERT_TRUE(overflow.isError());
+	EXPECT_TRUE(verbose);
+	EXPECT_EQ(3U, overflow.getError().index);
+	EXPECT_EQ(StringView{"n"}, overflow.getError().name);
+	EXPECT_EQ(textparse::parseUInt8("256").getError(), overflow.getError().cause);
+	EXPECT_EQ(StringView{"n"}, parser.parse(arrayView(separate)).getError().tag());
+
+	char const* attached[] = {"app", "-n=bad"};
+	auto const	invalid	   = parser.parseDetailed(2, attached);
+	ASSERT_TRUE(invalid.isError());
+	EXPECT_EQ(1U, invalid.getError().index);
+	EXPECT_EQ(textparse::parseUInt8("bad").getError(), invalid.getError().cause);
+
+	char const* positional[] = {"app", ""};
+	auto const	empty		 = parser.parseDetailed(arrayView(positional));
+	ASSERT_TRUE(empty.isError());
+	EXPECT_EQ(1U, empty.getError().index);
+	EXPECT_EQ(StringView{"port"}, empty.getError().name);
+	EXPECT_EQ(textparse::parseUInt8("").getError(), empty.getError().cause);
+	EXPECT_EQ(0U, count);
+}
+
+
+TEST_F(TestCommandlineParser, customConversionErrorsPassThroughBothInterfaces) {
+	Parser::Option const options[] = {
+		{{"n"},
+		 "Count",
+		 Parser::ArgumentValue::Required,
+		 [](Optional<StringView> const& value, Parser::Context const&) -> Optional<Error> {
+			 auto parsed = textparse::parseUInt8(*value);
+			 if (!parsed) {
+				 return parsed.moveError();
+			 }
+			 return none;
+		 }}};
+	auto parser = Parser{"app"};
+	parser.options(options);
+	char const* argv[]	 = {"app", "-n=256"};
+	auto const	expected = textparse::parseUInt8("256").getError();
+	EXPECT_EQ(expected, parser.parse(arrayView(argv)).getError());
+	EXPECT_EQ(expected, parser.parseDetailed(arrayView(argv)).getError().cause);
 }

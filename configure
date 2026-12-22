@@ -60,14 +60,14 @@ for arg in "$@"; do
         profile=true
         ;;
     --disable-profile )
-        profile=true
+        profile=false
         ;;
 
     --enable-pkgconfig )
         pkgconfig=true
         ;;
     --disable-pkgconfig )
-        pkgconfig=true
+        pkgconfig=false
         ;;
 
     --help)
@@ -92,8 +92,8 @@ for arg in "$@"; do
         ;;
 
     *)
-        echo "Unexpected option '$arg'"
-        exit 0
+        echo "Unexpected option '$arg'" >&2
+        exit 1
         ;;
     esac
 done

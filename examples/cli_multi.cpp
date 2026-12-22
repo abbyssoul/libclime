@@ -34,7 +34,7 @@ static const Version                kAppVersion = Version(0, 0, 1, "dev");
 
 static uint intValue = 3;
 static float32 floatValue = 0.0f;
-static StringView userName{getenv("USER")};
+static StringView userName{"world"};
 
 
 Result<void, Error> sayHi() {
@@ -57,9 +57,9 @@ static int addArg_2 = 0;
 
 Result<void, Error>
 addNumbers() {
-	std::cout << addArg_1 << " + " << addArg_2 << " = " << addArg_1 + addArg_2 << '\n';
+	std::cout << addArg_1 << " + " << addArg_2 << " = " << static_cast<int64>(addArg_1) + addArg_2 << '\n';
 
-    return Ok();
+	return Ok();
 }
 
 
@@ -70,23 +70,21 @@ int main(int argc, const char **argv) {
 		{"arg1", "1st argument", &addArg_1},
 		{"arg2", "2nd argument", &addArg_2}
 	};
+	auto					   parser	  = Parser{"Solace cli multi action example"};
 	Parser::CommandEntry const commands[] = {
+		Parser::printHelpCmd(kAppName, parser, std::cout),
 		{"greet-1", {"Say Hi to the user", sayHi}},
 		{"count", {"Print n numbers", list}},
 		{"add", {"Add numbers", addArguments, addNumbers}},
 		Parser::printVersionCmd(kAppName, kAppVersion),
 	};
 
-	auto res = Parser("Solace cli multi action example")
-			.options({
-				Parser::printHelp(),
-				Parser::printVersion(kAppName, kAppVersion),
-				{{"i", "listCounter"},	"Listing size", &intValue},
-				{{"fOption"},			"Foating point value for the demo", &floatValue},
-				{{"u", "name"},			"Greet user name", &userName}
-			})
-			.commands(commands)
-			.parse(argc, argv);
+	Parser::Option const options[] = {Parser::printHelp(),
+									  Parser::printVersion(kAppName, kAppVersion),
+									  {{"i", "listCounter"}, "Listing size", &intValue},
+									  {{"fOption"}, "Floating point value for the demo", &floatValue},
+									  {{"u", "name"}, "Greet user name", &userName}};
+	auto const			 res	   = parser.options(options).commands(commands).parse(argc, argv);
 
 	if (!res) {
 		auto& error = res.getError();
@@ -97,6 +95,10 @@ int main(int argc, const char **argv) {
 		return EXIT_SUCCESS;
 	}
 
-	res.unwrap()();  // Do the selected action.
+	auto const result = (*res)();
+	if (!result) {
+		std::cerr << result.getError() << '\n';
+		return EXIT_FAILURE;
+	}
 	return EXIT_SUCCESS;
 }

@@ -120,3 +120,17 @@ TEST(TestMultivalueParser, parseRepeatedOption) {
 		EXPECT_EQ(expectedProtocols[i], parser.values[i].protocol);
 	}
 }
+
+
+TEST(TestMultivalueParser, allocatingCollectorRollsBackMalformedListAndRejectsAbsentValue) {
+	auto collector = extras::MultivalueParser<DialString, decltype(&tryParseDialString)>{&tryParseDialString};
+	Parser::Option const options[] = {{{"H"}, "Hosts", Parser::ArgumentValue::Optional, std::ref(collector)}};
+	auto				 parser	   = Parser{"app"};
+	parser.options(options);
+	char const* argv[] = {"app", "-H=tcp:localhost:1", "-H=unix:localhost:2,ipCrazyAtom:knowhere"};
+	EXPECT_TRUE(parser.parse(arrayView(argv)).isError());
+	char const* absent[] = {"app", "-H"};
+	EXPECT_TRUE(parser.parse(arrayView(absent)).isError());
+	ASSERT_EQ(1U, collector.values.size());
+	EXPECT_EQ(kProtocolTCP, collector.values.front().protocol);
+}

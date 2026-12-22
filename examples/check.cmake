@@ -1,0 +1,20 @@
+function(check_cli target status stdout stderr)
+    execute_process(COMMAND "${target}" ${ARGN}
+        RESULT_VARIABLE code OUTPUT_VARIABLE out ERROR_VARIABLE err
+        OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_STRIP_TRAILING_WHITESPACE)
+    if(NOT "${code}" STREQUAL "${status}" OR NOT out MATCHES "${stdout}" OR NOT err MATCHES "${stderr}")
+        message(FATAL_ERROR "${target} ${ARGN} returned ${code}, stdout=[${out}], stderr=[${err}]")
+    endif()
+endfunction()
+
+check_cli("${SINGLE}" 0 "^Hello 'Ada'$" "^$" --name Ada)
+check_cli("${SINGLE}" 0 "^Usage: .*Greet someone" "^$" --help)
+check_cli("${SINGLE}" 0 "^cli_single 1[.]0[.]0$" "^$" --version)
+check_cli("${SINGLE}" 1 "^$" "^Invalid argument at index 1$" --bad)
+check_cli("${SINGLE}" 1 "^$" "^Invalid argument at index 1$" --version=)
+check_cli("${MULTI}" 0 "^Usage: cli_multi .*Commands:" "^$" help)
+check_cli("${MULTI}" 0 "^Usage: add " "^$" --help=add)
+check_cli("${MULTI}" 0 "^cli_multi 0[.]0[.]1-dev$" "^$" version)
+check_cli("${MULTI}" 0 "^2147483647 [+] 1 = 2147483648$" "^$" add 2147483647 1)
+check_cli("${MULTI}" 1 "^$" "invalid number of arguments" add 1)
+check_cli("${LIST}" 0 "^Custom binding points:.*tcp:localhost:1.*Trailing arguments:.*-abc$" "^$" -H tcp:localhost:1 abc)

@@ -190,15 +190,8 @@ Parser::printVersionCmd(StringView appName, Version const& appVersion) {
 
 
 Parser::CommandEntry
-Parser::printHelpCmd() {
-	return {
-		StringView{"help"},
-		Parser::Command {
-            "Print help",
-            []() -> Result<void, Error> {
-				// TODO(abbyssoul): An action has no parsing context, so it can not tell which parser to describe.
-                return Ok();
-            }
-		}
-	};
+Parser::printHelpCmd(StringView name, Parser const& parser, std::ostream& output) {
+	return {"help", {"Print help", [name, &parser, &output]() {
+						 return HelpFormatter{parser.optionPrefix()}(output, name, parser.defaultAction());
+					 }}};
 }

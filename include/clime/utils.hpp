@@ -60,6 +60,8 @@ public:
     {
     }
 
+	VersionPrinter(Solace::StringView, Solace::Version const&&) = delete;
+
 	Solace::Result<void, Solace::Error> operator() (std::ostream& dest) const;
 
 private:

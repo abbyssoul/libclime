@@ -39,7 +39,8 @@ struct ValueParser {
 	Optional<Error> parse(StringView value, Parser::Context const& context) const noexcept {
 		auto maybeValue = textparse::parse<T>(value);
 		if (!maybeValue) {
-			return makeParserError(ParserError::OptionParsing, context.name);
+			return context.detailed ? maybeValue.moveError()
+									: makeParserError(ParserError::OptionParsing, context.name);
 		}
 
 		*dest = *maybeValue;

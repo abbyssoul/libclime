@@ -19,46 +19,32 @@
 */
 
 #include <clime/parser.hpp>
-
 #include <solace/output_utils.hpp>
 
+#include <cstdlib>
 #include <iostream>
 
-
-using namespace Solace;
-using namespace clime;
-
-
-static constexpr StringLiteral      kAppName = "cli_single";
-static const Version                kAppVersion = Version(0, 0, 1, "dev");
-
-
-int main(int argc, const char **argv) {
-    int intValue = 0;
-    auto floatValue = 0.0f;
-    auto userName = StringView{getenv("USER")};
-
-	auto const res = Parser("clime: single action example")
-			.options({
-				Parser::printHelp(),
-				Parser::printVersion(kAppName, kAppVersion),
-				{{"i", "intOption"},	"useless int parameter for the demo", &intValue},
-				{{"fOption"},			"floating point value for the demo", &floatValue},
-				{{"u", "name"},			"user name to greet", &userName}
-			})
-            .parse(argc, argv);
-
-    if (!res) {
-		auto& error = res.getError();
-		if (error) {
-			std::cerr << res.getError() << '\n';
-			return EXIT_FAILURE;
+int
+main(int argc, char const* argv[]) {
+	using clime::Parser;
+	auto const version = Solace::Version{1, 0, 0};
+	auto	   name	   = Solace::StringView{"world"};
+	auto const action  = Parser{"Greet someone"}
+							 .options({
+								 Parser::printHelp(),
+								 Parser::printVersion("cli_single", version),
+								 {{"n", "name"}, "Who to greet", &name},
+							 })
+							 .parseDetailed(argc, argv);
+	if (!action) {
+		auto const& error = action.getError();
+		if (!error.cause) {
+			return EXIT_SUCCESS;
 		}
-
-		return EXIT_SUCCESS;
+		std::cerr << "Invalid argument at index " << error.index << '\n';
+		return EXIT_FAILURE;
 	}
 
-    std::cout << "Hello '" << userName << "'" << std::endl;
-
-    return EXIT_SUCCESS;
+	std::cout << "Hello '" << name << "'\n";
+	return EXIT_SUCCESS;
 }

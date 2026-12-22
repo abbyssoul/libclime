@@ -88,9 +88,8 @@ class LibclimeConan(ConanFile):
         cmake_layout(self)
 
     def requirements(self):
-        self.requires("libsolace/[>0.4.1 <1, include_prerelease]", transitive_headers=True)
-        # Used by the implementation only: values are parsed by libtextparse.
-        self.requires("libtextparse/[>=0.1 <1, include_prerelease]")
+        self.requires("libsolace/[>=0.5.1 <1, include_prerelease]", transitive_headers=True)
+        self.requires("libtextparse/[>=0.1 <1, include_prerelease]", transitive_headers=True, transitive_libs=True)
 
     def validate(self):
         check_min_cppstd(self, self._min_cppstd)
@@ -107,9 +106,11 @@ class LibclimeConan(ConanFile):
 
     def generate(self):
         tc = CMakeToolchain(self)
+        tc.cache_variables["CLIME_VERSION"] = str(self.version)
+        tc.variables["CLIME_VERSION"] = str(self.version)
         tc.cache_variables["PKG_CONFIG"] = False
         tc.cache_variables["CLIME_BUILD_TESTS"] = self._with_tests
-        tc.cache_variables["CLIME_BUILD_EXAMPLES"] = False
+        tc.cache_variables["CLIME_BUILD_EXAMPLES"] = self._with_tests
         tc.generate()
 
         CMakeDeps(self).generate()

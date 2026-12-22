@@ -33,6 +33,7 @@
 #include <solace/version.hpp>
 
 #include <initializer_list>
+#include <iosfwd>
 
 
 namespace clime {
@@ -111,15 +112,19 @@ public:
 		/// Reference to the instance of the parser that invokes the callback.
 		Parser const& parser;
 
-		constexpr Context(ArgVector args, size_type inOffset, Solace::StringView inName, Parser const& self) noexcept
+		/// True for parseDetailed(), which reports the original conversion error.
+		bool const detailed;
+
+		constexpr Context(ArgVector args, size_type inOffset, Solace::StringView inName, Parser const& self,
+						  bool reportDetails = false) noexcept
 			: argv{args}
 			, offset{inOffset}
 			, name{inName}
 			, parser{self}
-		{}
+			, detailed{reportDetails} {}
 
 		constexpr Context withOffsetAndName(size_type newOffset, Solace::StringView newName) const noexcept {
-			return {argv, newOffset, newName, parser};
+			return {argv, newOffset, newName, parser, detailed};
 		}
 	};
 
@@ -355,8 +360,16 @@ public:
 		Command				command;
 	};
 
-	/// What a successful parse produces: the action of the selected command.
+	/// The action is copied. Its referenced objects must remain alive through invocation.
 	using ParseResult = Command::Action;
+
+	/// A failing token and the original error, including conversion errors from libtextparse.
+	/// Index is zero-based in argv, or argv.size() for missing input. Name may borrow from argv.
+	struct Diagnostic {
+		Context::size_type index;
+		Solace::StringView name;
+		Error			   cause;
+	};
 
 	//!< Default prefix for flags and options
 	static constexpr char DefaultPrefix = '-';
@@ -366,19 +379,21 @@ public:
 
 	/**
 	 * An option to print the application version.
-	 * @param appName Name of the application to print along with version.
+	 * @param appName Application name. Keep the backing bytes and version alive through invocation.
 	 * @param appVersion Application version to be printed. Must outlive the option.
 	 * @return A parser option that when given by a user will result in a printing of the version info.
 	 */
 	static Option printVersion(Solace::StringView appName, Solace::Version const& appVersion);
+	static Option printVersion(Solace::StringView, Solace::Version const&&) = delete;
 
 	/**
 	 * A command to print the application version.
-	 * @param appName Name of the application to print along with version.
+	 * @param appName Application name. Keep the backing bytes and version alive through invocation.
 	 * @param appVersion Application version to be printed. Must outlive the command.
 	 * @return A command that prints the version info.
 	 */
 	static CommandEntry printVersionCmd(Solace::StringView appName, Solace::Version const& appVersion);
+	static CommandEntry printVersionCmd(Solace::StringView, Solace::Version const&&) = delete;
 
 	/**
 	 * An option to print help summary.
@@ -386,11 +401,9 @@ public:
 	 */
 	static Option printHelp();
 
-	/**
-	 * A command to print help summary.
-	 * @return A command that prints help summary.
-	 */
-	static CommandEntry printHelpCmd();
+	/// Print the named parser's help when invoked. The name, parser, tables and stream must outlive the action.
+	static CommandEntry printHelpCmd(Solace::StringView name, Parser const& parser, std::ostream& output);
+	static CommandEntry printHelpCmd(Solace::StringView, Parser const&&, std::ostream&) = delete;
 
 public:
 
@@ -511,7 +524,8 @@ public:
 
 	/**
 	 * Parse command line arguments, writing values to the destinations of the options and arguments.
-	 * Parsing allocates no memory.
+	 * Parsing allocates no memory. Earlier writes survive a later error. Keep argv storage alive for
+	 * any borrowed views. An alias matching multiple options is rejected before invoking either callback.
 	 * @param argc Number of command line arguments including name of the program at argv[0]
 	 * @param argv An array of string that represent command line argument tokens.
 	 * @return The action of the selected command, or an error. `--help` and `--version` return an error with
@@ -527,6 +541,10 @@ public:
 	 */
 	Solace::Result<ParseResult, Error>
 	parse(Solace::ArrayView<char const*> args) const;
+
+	/// Like parse(), with the token index, name and original cause on failure.
+	Solace::Result<ParseResult, Diagnostic> parseDetailed(Context::ArgVector args) const;
+	Solace::Result<ParseResult, Diagnostic> parseDetailed(int argc, char const* argv[]) const;
 
 private:
 

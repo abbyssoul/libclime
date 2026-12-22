@@ -1,10 +1,18 @@
 cmake_minimum_required(VERSION 3.15)
-project(clime
+# A Conan build passes the version on the command line. Standalone builds can do the same.
+set(CLIME_CORE_VERSION "0.6.2")
+if(CLIME_VERSION)
+  string(REGEX MATCH "^[0-9]+[.][0-9]+[.][0-9]+" CLIME_CORE_VERSION "${CLIME_VERSION}")
+endif()
+project(clime VERSION "${CLIME_CORE_VERSION}"
   DESCRIPTION "Command line arguments parser for modern C++"
   LANGUAGES CXX
 )
 
-set(PROJECT_DESCRIPTION "Command line arguments parser for modern C++")
+# With a plain cmake invocation the toolchain first loads during project().
+if(NOT CLIME_VERSION)
+  set(CLIME_VERSION "${PROJECT_VERSION}")
+endif()
 
 option(COVERAGE "Generate coverage data" OFF)
 option(SANITIZE "Enable 'sanitize' compiler flag" OFF)
@@ -28,7 +36,10 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 
 # Configure the project:
-configure_file(lib${PROJECT_NAME}.pc.in lib${PROJECT_NAME}.pc @ONLY)
+if(PKG_CONFIG)
+  file(RELATIVE_PATH CLIME_PREFIX_RELATIVE "${CMAKE_INSTALL_FULL_LIBDIR}/pkgconfig" "${CMAKE_INSTALL_PREFIX}")
+  configure_file(lib${PROJECT_NAME}.pc.in lib${PROJECT_NAME}.pc @ONLY)
+endif()
 
 # ---------------------------------
 # Build project dependencies
@@ -52,7 +63,7 @@ install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 
 # Install pkgconfig descriptor
 if (PKG_CONFIG)
-  install(FILES ${CMAKE_BINARY_DIR}/lib${PROJECT_NAME}.pc
+  install(FILES ${CMAKE_CURRENT_BINARY_DIR}/lib${PROJECT_NAME}.pc
       DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
 endif()
 

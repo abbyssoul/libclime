@@ -13,7 +13,9 @@
 *  See the License for the specific language governing permissions and
 *  limitations under the License.
 */
-#include <clime/parser.hpp>  // Class being tested
+#include <clime/extras/multivalueParser.hpp>
+#include <clime/parser.hpp>	 // Class being tested
+#include <textparse/parse.hpp>
 
 #include <solace/output_utils.hpp>
 
@@ -165,4 +167,36 @@ TEST(TestNoAllocation, parseErrorsDoNotAllocate) {
 	EXPECT_TRUE(maybeAction.isError());
 	EXPECT_EQ(before, after);
 	EXPECT_EQ(0, count);  // A value with trailing characters is rejected, not truncated to 12
+}
+
+
+TEST(TestNoAllocation, fixedListRollsBackOnlyTheFailedOccurrence) {
+	auto storage = makeVector<int32>(getSystemHeapMemoryManager(), 3);
+	ASSERT_TRUE(storage.isOk());
+	auto&				 values	   = *storage;
+	auto const			 before	   = allocationCount;
+	auto const			 sink	   = extras::FixedMultivalueParser{values, textparse::parseInt32};
+	Parser::Option const options[] = {{{"n"}, "Numbers", Parser::ArgumentValue::Required, sink}};
+	auto				 parser	   = Parser{"app"};
+	parser.options(options);
+	char const* bad[]	  = {"app", "-n=1", "-n=2,bad"};
+	char const* full[]	  = {"app", "-n=2,3,4"};
+	char const* good[]	  = {"app", "-n=", "-n=5,6"};
+	auto const	invalid	  = parser.parseDetailed(arrayView(bad));
+	auto const	overflow  = parser.parseDetailed(arrayView(full));
+	auto const	remaining = values.size();
+	auto const	success	  = parser.parse(arrayView(good));
+	auto const	after	  = allocationCount;
+
+	EXPECT_EQ(before, after);
+	ASSERT_TRUE(invalid.isError());
+	EXPECT_EQ(textparse::parseInt32("bad").getError(), invalid.getError().cause);
+	EXPECT_EQ(2U, invalid.getError().index);
+	EXPECT_TRUE(overflow.isError());
+	EXPECT_EQ(1U, remaining);
+	ASSERT_TRUE(success.isOk());
+	ASSERT_EQ(3U, values.size());
+	EXPECT_EQ(1, values[0]);
+	EXPECT_EQ(5, values[1]);
+	EXPECT_EQ(6, values[2]);
 }
