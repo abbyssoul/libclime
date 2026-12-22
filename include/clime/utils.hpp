@@ -22,6 +22,8 @@
 #ifndef CLIME_UTILS_HPP
 #define CLIME_UTILS_HPP
 
+#include "clime/parser.hpp"
+
 #include <solace/stringView.hpp>
 #include <solace/version.hpp>
 
@@ -52,13 +54,13 @@ namespace clime {
 class VersionPrinter {
 public:
 
-    VersionPrinter(Solace::StringView canonicalAppName, Solace::Version const& version)
-        : _canonicalAppName(std::move(canonicalAppName))
-        , _version(version)
+	constexpr VersionPrinter(Solace::StringView canonicalAppName, Solace::Version const& version) noexcept
+		: _canonicalAppName{Solace::mv(canonicalAppName)}
+		, _version{version}
     {
     }
 
-    void operator() (std::ostream& dest);
+	Solace::Result<void, Solace::Error> operator() (std::ostream& dest) const;
 
 private:
     Solace::StringView const    _canonicalAppName;
@@ -76,11 +78,12 @@ private:
 class HelpFormatter {
 public:
 
-    HelpFormatter(char optionsPrefix = Parser::DefaultPrefix) :
-        _optionsPrefix(optionsPrefix)
+	constexpr HelpFormatter(char optionsPrefix = Parser::DefaultPrefix) noexcept
+		: _optionsPrefix{optionsPrefix}
     {}
 
-    void operator() (std::ostream& output, Solace::StringView name, Parser::Command const& command);
+	Solace::Result<void, Solace::Error>
+	operator() (std::ostream& output, Solace::StringView name, Parser::Command const& command) const;
 
 private:
 

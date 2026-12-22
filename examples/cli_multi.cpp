@@ -28,7 +28,7 @@ using namespace Solace;
 using namespace clime;
 
 
-static constexpr StringLiteral      kAppName = "cli_single";
+static constexpr StringLiteral      kAppName = "cli_multi";
 static const Version                kAppVersion = Version(0, 0, 1, "dev");
 
 
@@ -65,24 +65,28 @@ addNumbers() {
 
 int main(int argc, const char **argv) {
 
-    auto res = Parser("Solace cli multi action example", {
-                Parser::printHelp(),
-                Parser::printVersion(kAppName, kAppVersion),
+	// The parser borrows these arrays: it allocates nothing, and writes parsed values to the given destinations.
+	Parser::Argument const addArguments[] = {
+		{"arg1", "1st argument", &addArg_1},
+		{"arg2", "2nd argument", &addArg_2}
+	};
+	Parser::CommandEntry const commands[] = {
+		{"greet-1", {"Say Hi to the user", sayHi}},
+		{"count", {"Print n numbers", list}},
+		{"add", {"Add numbers", addArguments, addNumbers}},
+		Parser::printVersionCmd(kAppName, kAppVersion),
+	};
 
+	auto res = Parser("Solace cli multi action example")
+			.options({
+				Parser::printHelp(),
+				Parser::printVersion(kAppName, kAppVersion),
 				{{"i", "listCounter"},	"Listing size", &intValue},
 				{{"fOption"},			"Foating point value for the demo", &floatValue},
 				{{"u", "name"},			"Greet user name", &userName}
-            })
-            .commands({
-						  {"greet-1", {"Say Hi to the user", sayHi}},
-                          {"count", {"Print n numbers", list}},
-						  {"add",	{"Add numbers", {
-                                       {"arg1", "1st argument", &addArg_1},
-                                       {"arg2", "2nd argument", &addArg_2}
-                                   },
-                                   addNumbers}}
-            })
-            .parse(argc, argv);
+			})
+			.commands(commands)
+			.parse(argc, argv);
 
 	if (!res) {
 		auto& error = res.getError();

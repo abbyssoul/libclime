@@ -22,18 +22,17 @@
 #ifndef CLIME_PARSER_HPP
 #define CLIME_PARSER_HPP
 
-#include <solace/stringView.hpp>
+#include "clime/callback.hpp"
+
+#include <solace/arrayView.hpp>
+#include <solace/error.hpp>
+#include <solace/optional.hpp>
 #include <solace/result.hpp>
-
-#include <solace/array.hpp>
-#include <solace/vector.hpp>
+#include <solace/stringView.hpp>
+#include <solace/utils.hpp>  // mv, fwd
 #include <solace/version.hpp>
-#include <solace/utils.hpp>
 
-// Note unordered map has issues with class not being fully defined.
-#include <map>      // TODO(abbyssoul): Replace with fix-memory map
-#include <vector>   // TODO(abbyssoul): Replace with fix-memory vector
-#include <functional>   // TODO(abbyssoul): Replace with a better delegate, maybe?
+#include <initializer_list>
 
 
 namespace clime {
@@ -41,534 +40,505 @@ namespace clime {
 using Error = Solace::Error;
 
 /**
- * Command line parser
- * This is a helper class to handle processing of command line arguments.
+ * Command line parser that never allocates memory.
+ *
+ * The parser converts command line arguments into values that the caller provides storage for: each option and
+ * argument names a typed destination (`int32*`, `StringView*`, ...) or a callback. Parsing writes into those
+ * destinations and allocates nothing. Values are views into `argv`, which outlives the program's use of them.
+ * A callback may allocate, for example to collect values into a container: that allocation is under the caller's
+ * control, not the parser's.
+ *
+ * Neither does configuring a parser allocate. The parser borrows the caller's arrays of options, arguments and
+ * commands, so they must outlive the parser. A braced list is accepted only while building a temporary parser
+ * in one expression, as in the example below: the list lives until the end of that expression.
+ * Commands always take named arrays, because commands are often kept in arrays that outlive any expression.
  *
  * @example
  * \code{.cpp}
- int main(int argc, argv) {
+int main(int argc, char const* argv[]) {
+	auto settings = Settings{};
 
-  cli::Parser("My application", {
-                // Custom handler example:
-                CommandlineParser::printVersion("my_app", Version(1, 2, 3, "dev")),
-                CommandlineParser::printHelp(),
+	Parser::Option const doOptions[] = {
+		{{"f", "force"}, "Do it anyway", &settings.force},
+	};
+	Parser::Argument const doArguments[] = {
+		{"target", "What to do it to", &settings.target},
+	};
+	Parser::CommandEntry const commands[] = {
+		{"do", {"Do something", doArguments, doSomething, doOptions}},
+		Parser::printVersionCmd("my_app", AppVersion),
+	};
 
-                // Regular options of integral type
-                {{"size"}, "Buffer size", &settings.bufferSize },
-                {{"u", "userName"}, "User name", &settings.userName }
-            })
-            .commands({
-                    {"doSomething", { // Commands support optional arguments:
-                        { "Mandatory argument", &settings.param },
-                        [] () {   // Action to execute.
-                            std::cout << "Executing command" << std:endl;
-                        }
-                    }
-            }})
-            .parse(argc, argv)
-            .then(...consume parsing results...
-            .orElse(...handle errors...);
-    ...
+	auto const maybeAction = Parser("My application")
+			.options({
+				Parser::printHelp(),
+				Parser::printVersion("my_app", AppVersion),
+				{{"s", "size"}, "Buffer size", &settings.bufferSize},
+			})
+			.commands(commands)
+			.parse(argc, argv);
 
-    \endcode
+	if (!maybeAction) {
+		...  // Report the error, or exit quietly after --help
+	}
 
-
- * Note that command line parsing is meant to be performed once at the start of an application.
- * Keeping in mind that memory allocation limits and allocation strategy is yet to be configured,
- * it is desirable that parser don't allocate any memory for parsing.
- *
- * To support that, a parser implementation is using StringView and StringLiteral types,
- * that don't require ownership/allocation of a string buffer.
+	return (*maybeAction)().isOk() ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+ * \endcode
  */
 class Parser {
 public:
-    /**
-     * Parser context.
-     * This object represents the current state of parsing.
-     * It is designed to be used by a callback function to get access to the parameters and parser object itself.
-     * It also can be used to communicate back to the parser if an interruption is required.
-     */
-    struct Context {
+	struct CommandEntry;
+
+	/**
+	 * Parser context.
+	 * This object represents the current state of parsing.
+	 * It is designed to be used by a callback function to get access to the parameters and parser object itself.
+	 */
+	struct Context {
 		using ArgVector = Solace::ArrayView<char const*>;
 		using size_type = ArgVector::size_type;
 
-        /// Individual command line arguments the parse method has been given.
+		/// Individual command line arguments the parse method has been given.
 		ArgVector const argv;
 
-        /// Current parser offset into argv.
+		/// Current parser offset into argv.
 		size_type offset;
 
-        /// Name of the option / argument being parsed.
+		/// Name of the option / argument being parsed.
 		Solace::StringView const name;
 
-        /// Reference to the instance of the parser that invokes the callback.
-        Parser const& parser;
+		/// Reference to the instance of the parser that invokes the callback.
+		Parser const& parser;
 
-		constexpr Context(ArgVector args,
-						  size_type inOffset,
-						  Solace::StringView inName,
-						  Parser const& self) noexcept
-			: argv{Solace::mv(args)}
+		constexpr Context(ArgVector args, size_type inOffset, Solace::StringView inName, Parser const& self) noexcept
+			: argv{args}
 			, offset{inOffset}
 			, name{inName}
 			, parser{self}
 		{}
 
 		constexpr Context withOffsetAndName(size_type newOffset, Solace::StringView newName) const noexcept {
-			return {argv,
-					newOffset,
-					newName,
-					parser };
+			return {argv, newOffset, newName, parser};
+		}
+	};
+
+	/**
+	 * Argument processing policy for custom callbacks
+	 */
+	enum class ArgumentValue {
+		Optional,		//!< Argument is optional. It is not an error to have option with or without an argument.
+		Required,		//!< Argument is required. It is an error if the option is given without an value.
+		NotRequired		//!< Argument is not expected. It is an error to give an option with an argument value.
+	};
+
+	/// Callback invoked when an option is given. Returning an error stops parsing.
+	using OptionCallback = Callback<Solace::Optional<Error> (Solace::Optional<Solace::StringView> const&,
+															 Context const&)>;
+
+	/// Callback invoked for a positional argument. Returning an error stops parsing.
+	using ArgumentCallback = Callback<Solace::Optional<Error> (Solace::StringView, Context const&)>;
+
+
+	/**
+	 * An optional argument / flag object used by command line parser.
+	 * An option is a small value: it is copied, not shared, and owns nothing.
+	 */
+	struct Option {
+		/// The largest number of names, such as "v" and "verbose", an option can have.
+		static constexpr Solace::uint32 MaxNames = 4;
+
+		Option(std::initializer_list<Solace::StringLiteral> names, Solace::StringLiteral desc, Solace::StringView* dest);
+		Option(std::initializer_list<Solace::StringLiteral> names, Solace::StringLiteral desc, Solace::int8* dest);
+		Option(std::initializer_list<Solace::StringLiteral> names, Solace::StringLiteral desc, Solace::uint8* dest);
+		Option(std::initializer_list<Solace::StringLiteral> names, Solace::StringLiteral desc, Solace::int16* dest);
+		Option(std::initializer_list<Solace::StringLiteral> names, Solace::StringLiteral desc, Solace::uint16* dest);
+		Option(std::initializer_list<Solace::StringLiteral> names, Solace::StringLiteral desc, Solace::int32* dest);
+		Option(std::initializer_list<Solace::StringLiteral> names, Solace::StringLiteral desc, Solace::uint32* dest);
+		Option(std::initializer_list<Solace::StringLiteral> names, Solace::StringLiteral desc, Solace::int64* dest);
+		Option(std::initializer_list<Solace::StringLiteral> names, Solace::StringLiteral desc, Solace::uint64* dest);
+		Option(std::initializer_list<Solace::StringLiteral> names, Solace::StringLiteral desc, Solace::float32* dest);
+		Option(std::initializer_list<Solace::StringLiteral> names, Solace::StringLiteral desc, Solace::float64* dest);
+		Option(std::initializer_list<Solace::StringLiteral> names, Solace::StringLiteral desc, bool* dest);
+
+		/**
+		 * Common constructor.
+		 * @param names Names of the option, at most MaxNames. Single-letter names are given as -x, others as --name.
+		 * @param description Human readable description, used by help.
+		 * @param expectsArgument Whether the option takes a value.
+		 * @param callback Callable invoked with the value of the option, see Callback for the requirements.
+		 */
+		Option(std::initializer_list<Solace::StringLiteral> names,
+			   Solace::StringLiteral description,
+			   ArgumentValue expectsArgument,
+			   OptionCallback callback);
+
+		bool isMatch(Solace::StringView argName) const noexcept;
+
+		Solace::Optional<Error>
+		match(Solace::Optional<Solace::StringView> const& value, Context const& c) const;
+
+		Solace::ArrayView<Solace::StringView const> names() const noexcept {
+			return Solace::arrayView(_names, _nNames);
 		}
 
-    };
+		Solace::StringView description() const noexcept { return _description; }
 
-    /**
-     * Argument processing policy for custom callbacks
-     */
-	enum class ArgumentValue {
-        Optional,          //!< Argument is optional. It is not an error to have option with or without an argument.
-        Required,          //!< Argument is required. It is an error if the option is given without an value.
-        NotRequired        //!< Argument is not expected. It is an error to give an option with an argument value.
-    };
+		ArgumentValue argumentExpectations() const noexcept { return _expectsArgument; }
 
-	enum class OptionParserAction {
-		Continue,
-		StopOptionProcessing,
-		Abort
+	private:
+		/// Names of the option, such as "v" and "verbose".
+		Solace::StringView		_names[MaxNames];
+		Solace::uint32			_nNames{0};
+
+		/// Human-readable description of the option.
+		Solace::StringView		_description;
+
+		/// Whether this option expects a value.
+		ArgumentValue			_expectsArgument;
+
+		/// A callback to be called when this option is encountered in the input cmd line.
+		OptionCallback			_callback;
 	};
 
 
-    /**
-     * An optional argument / flag object used by command line parser.
-     */
-	struct Option {
-		using OptionCallback = std::function<
-			Solace::Optional<Error> (Solace::Optional<Solace::StringView> const&, Context const&)>;
-
-        Option(std::initializer_list<Solace::StringLiteral> names, Solace::StringLiteral desc, Solace::StringView* val);
-        Option(std::initializer_list<Solace::StringLiteral> names, Solace::StringLiteral desc, Solace::int8* value);
-        Option(std::initializer_list<Solace::StringLiteral> names, Solace::StringLiteral desc, Solace::uint8* value);
-        Option(std::initializer_list<Solace::StringLiteral> names, Solace::StringLiteral desc, Solace::int16* value);
-        Option(std::initializer_list<Solace::StringLiteral> names, Solace::StringLiteral desc, Solace::uint16* value);
-        Option(std::initializer_list<Solace::StringLiteral> names, Solace::StringLiteral desc, Solace::int32* value);
-        Option(std::initializer_list<Solace::StringLiteral> names, Solace::StringLiteral desc, Solace::uint32* value);
-        Option(std::initializer_list<Solace::StringLiteral> names, Solace::StringLiteral desc, Solace::int64* value);
-        Option(std::initializer_list<Solace::StringLiteral> names, Solace::StringLiteral desc, Solace::uint64* value);
-        Option(std::initializer_list<Solace::StringLiteral> names, Solace::StringLiteral desc, Solace::float32* value);
-        Option(std::initializer_list<Solace::StringLiteral> names, Solace::StringLiteral desc, Solace::float64* value);
-        Option(std::initializer_list<Solace::StringLiteral> names, Solace::StringLiteral desc, bool* value);
-
-        /// Common constructor:
-        template<typename F>
-        Option(std::initializer_list<Solace::StringLiteral> names,
-               Solace::StringLiteral description,
-			   ArgumentValue expectsArgument,
-			   F&& f)
-			: _names{Solace::mv(names)}
-			, _description{Solace::mv(description)}
-			, _expectsArgument{expectsArgument}
-			, _callback{Solace::fwd<F>(f)}
-        {}
-
-        Option& swap(Option& rhs) noexcept {
-            using std::swap;
-            swap(_names, rhs._names);
-            swap(_description, rhs._description);
-            swap(_callback, rhs._callback);
-            swap(_expectsArgument, rhs._expectsArgument);
-
-            return (*this);
-        }
-
-        bool isMatch(Solace::StringView argName) const noexcept;
-
-		Solace::Optional<Error>
-        match(Solace::Optional<Solace::StringView> const& value, Context const& c) const;
-
-		auto const& names() const noexcept    { return _names; }
-
-		Solace::StringView description() const noexcept           { return _description; }
-
-		ArgumentValue argumentExpectations() const noexcept     { return _expectsArgument; }
-
-    private:
-        //!< Long name of the option, Maybe empty if not specified.
-		std::vector<Solace::StringLiteral>	_names;
-
-        //!< Human-readable description of the option.
-		Solace::StringView					_description;
-
-        //!< Enum to indicate if this option expects a value or not.
-		ArgumentValue						_expectsArgument;
-
-        //!< A callback to be called when this option is encountered in the input cmd line.
-		OptionCallback						_callback;
-    };
-
-
-    /** Mandatory argument
-     * This class represent a mandatory argument to be expected by a parser.
-     * It is a parsing error if no mandatory arguments is provided.
-     */
+	/**
+	 * Mandatory argument
+	 * This class represent a mandatory argument to be expected by a parser.
+	 * It is a parsing error if no mandatory arguments is provided.
+	 * An argument named "*" takes all the remaining arguments, one call at a time.
+	 */
 	struct Argument {
-        Argument(Solace::StringLiteral name, Solace::StringLiteral description, Solace::StringView* value);
-        Argument(Solace::StringLiteral name, Solace::StringLiteral description, Solace::int8* value);
-        Argument(Solace::StringLiteral name, Solace::StringLiteral description, Solace::uint8* value);
-        Argument(Solace::StringLiteral name, Solace::StringLiteral description, Solace::int16* value);
-        Argument(Solace::StringLiteral name, Solace::StringLiteral description, Solace::uint16* value);
-        Argument(Solace::StringLiteral name, Solace::StringLiteral description, Solace::int32* value);
-        Argument(Solace::StringLiteral name, Solace::StringLiteral description, Solace::uint32* value);
-        Argument(Solace::StringLiteral name, Solace::StringLiteral description, Solace::int64* value);
-        Argument(Solace::StringLiteral name, Solace::StringLiteral description, Solace::uint64* value);
-        Argument(Solace::StringLiteral name, Solace::StringLiteral description, Solace::float32* value);
-        Argument(Solace::StringLiteral name, Solace::StringLiteral description, Solace::float64* value);
-        Argument(Solace::StringLiteral name, Solace::StringLiteral description, bool* value);
+		Argument(Solace::StringLiteral name, Solace::StringLiteral description, Solace::StringView* dest);
+		Argument(Solace::StringLiteral name, Solace::StringLiteral description, Solace::int8* dest);
+		Argument(Solace::StringLiteral name, Solace::StringLiteral description, Solace::uint8* dest);
+		Argument(Solace::StringLiteral name, Solace::StringLiteral description, Solace::int16* dest);
+		Argument(Solace::StringLiteral name, Solace::StringLiteral description, Solace::uint16* dest);
+		Argument(Solace::StringLiteral name, Solace::StringLiteral description, Solace::int32* dest);
+		Argument(Solace::StringLiteral name, Solace::StringLiteral description, Solace::uint32* dest);
+		Argument(Solace::StringLiteral name, Solace::StringLiteral description, Solace::int64* dest);
+		Argument(Solace::StringLiteral name, Solace::StringLiteral description, Solace::uint64* dest);
+		Argument(Solace::StringLiteral name, Solace::StringLiteral description, Solace::float32* dest);
+		Argument(Solace::StringLiteral name, Solace::StringLiteral description, Solace::float64* dest);
+		Argument(Solace::StringLiteral name, Solace::StringLiteral description, bool* dest);
 
-        template<typename F>
-		Argument(Solace::StringLiteral name,
-				 Solace::StringLiteral description,
-				 F&& callback)
-			: _name{Solace::mv(name)}
-			, _description{Solace::mv(description)}
-			, _callback{Solace::fwd<F>(callback)}
-        {}
+		Argument(Solace::StringLiteral name, Solace::StringLiteral description, ArgumentCallback callback) noexcept
+			: _name{name}
+			, _description{description}
+			, _callback{callback}
+		{}
 
-        Argument& swap(Argument& rhs) noexcept {
-			using std::swap;
+		Solace::StringView name() const noexcept { return _name; }
 
-			swap(_name, rhs._name);
-			swap(_description, rhs._description);
-			swap(_callback, rhs._callback);
+		Solace::StringView description() const noexcept { return _description; }
 
-            return (*this);
-        }
-
-        Solace::StringView name() const noexcept {
-            return _name;
-        }
-
-        bool isTrailing() const noexcept;
+		bool isTrailing() const noexcept;
 
 		Solace::Optional<Error>
-		match(Solace::StringView const& value, Context const& c) const;
+		match(Solace::StringView value, Context const& c) const;
 
-    private:
-        Solace::StringLiteral                               _name;
-        Solace::StringLiteral                               _description;
-		std::function<Solace::Optional<Error> (Solace::StringView, Context const&)>    _callback;
-    };
+	private:
+		Solace::StringView		_name;
+		Solace::StringView		_description;
+		ArgumentCallback		_callback;
+	};
 
 
-    /**
-     * Command for CLI
-     */
-    class Command {
-    public:
+	/**
+	 * A command, such as `git commit`: its own options, arguments, sub-commands and the action it selects.
+	 * A command borrows its arrays of options, arguments and sub-commands: pass named arrays that outlive it.
+	 * Temporary lists are rejected at compile time, because they would be destroyed while the command is in use.
+	 */
+	class Command {
+	public:
+		/// The action a successful parse selects. Invoke it to run the command.
+		using Action = Callback<Solace::Result<void, Error>()>;
 
-        using CommandDict = std::map<Solace::StringView, Command>;
-		using Action = std::function<Solace::Result<void, Error>()>;
-
-        template<typename F>
-		Command(Solace::StringView description, F&& f) noexcept(std::is_nothrow_move_constructible_v<F>)
-			: _description{Solace::mv(description)}
-			, _callback{Solace::fwd<F>(f)}
-			, _options{}
-        {}
-
-        template<typename F>
-        Command(Solace::StringView description,
-                F&& f,
-				std::initializer_list<Option> options)
-			: _description{Solace::mv(description)}
-			, _callback{Solace::fwd<F>(f)}
-			, _options{options}
-			, _commands{}
-			, _arguments{}
+		Command(Solace::StringView description, Action action) noexcept
+			: _description{description}
+			, _action{action}
 		{}
 
-        template<typename F>
-        Command(Solace::StringView description,
-                std::initializer_list<Argument> arguments,
-				F&& f)
-			: _description{Solace::mv(description)}
-			, _callback{Solace::fwd<F>(f)}
-			, _options{}
-			, _commands{}
-			, _arguments{arguments}
-        {}
-
-        template<typename F>
-        Command(Solace::StringView description,
-                std::initializer_list<Argument> arguments,
-                F&& f,
-				std::initializer_list<Option> options)
-			: _description{Solace::mv(description)}
-			, _callback{Solace::fwd<F>(f)}
+		template <std::size_t N>
+		Command(Solace::StringView description, Action action, Option const (&options)[N]) noexcept
+			: _description{description}
+			, _action{action}
 			, _options{options}
-			, _commands{}
+		{}
+
+		template <std::size_t N>
+		Command(Solace::StringView description, Argument const (&arguments)[N], Action action) noexcept
+			: _description{description}
+			, _action{action}
 			, _arguments{arguments}
 		{}
 
+		template <std::size_t N, std::size_t M>
+		Command(Solace::StringView description,
+				Argument const (&arguments)[N],
+				Action action,
+				Option const (&options)[M]) noexcept
+			: _description{description}
+			, _action{action}
+			, _options{options}
+			, _arguments{arguments}
+		{}
 
-        Command& swap(Command& rhs) noexcept {
-			using std::swap;
+		// A temporary list would be destroyed at the end of the expression that creates the command: name the array.
+		template <std::size_t N>
+		Command(Solace::StringView, Action, Option const (&&)[N]) = delete;
+		template <std::size_t N>
+		Command(Solace::StringView, Argument const (&&)[N], Action) = delete;
+		template <std::size_t N, std::size_t M>
+		Command(Solace::StringView, Argument const (&&)[N], Action, Option const (&)[M]) = delete;
+		template <std::size_t N, std::size_t M>
+		Command(Solace::StringView, Argument const (&)[N], Action, Option const (&&)[M]) = delete;
 
-			swap(_description, rhs._description);
-			swap(_callback, rhs._callback);
-			swap(_options, rhs._options);
-			swap(_commands, rhs._commands);
-			swap(_arguments, rhs._arguments);
+		Solace::StringView description() const noexcept { return _description; }
+		Command& description(Solace::StringView value) noexcept {
+			_description = value;
 
-            return (*this);
-        }
+			return *this;
+		}
 
-        Solace::StringView description() const noexcept           { return _description; }
-        Command& description(Solace::StringView description) noexcept {
-            _description = description;
-            return *this;
-        }
+		Action const& action() const noexcept { return _action; }
+		Command& action(Action value) noexcept {
+			_action = value;
 
-        const std::vector<Option>& options() const noexcept               { return _options; }
-        Command& options(std::initializer_list<Option> options) {
-            _options = options;
-            return *this;
-        }
+			return *this;
+		}
 
-        const CommandDict&  commands() const noexcept  { return _commands; }
-        Command& commands(std::initializer_list<std::pair<Solace::StringView const, Command>> commands) {
-            _commands = commands;
-            return *this;
-        }
+		Solace::ArrayView<Option const> options() const noexcept { return _options; }
+		Command& options(Solace::ArrayView<Option const> value) noexcept {
+			_options = value;
 
-        const std::vector<Argument>& arguments() const noexcept           { return _arguments; }
-        Command& arguments(std::initializer_list<Argument> arguments) {
-            _arguments = arguments;
-            return *this;
-        }
+			return *this;
+		}
 
-        Action action() const {
-            return _callback;
-        }
+		Solace::ArrayView<Argument const> arguments() const noexcept { return _arguments; }
+		Command& arguments(Solace::ArrayView<Argument const> value) noexcept {
+			_arguments = value;
 
-        template<typename F>
-        Command& action(F&& f) {
-			_callback = Solace::fwd<F>(f);
-            return *this;
-        }
+			return *this;
+		}
 
+		Solace::ArrayView<CommandEntry const> commands() const noexcept { return _commands; }
+		Command& commands(Solace::ArrayView<CommandEntry const> value) noexcept {
+			_commands = value;
 
-    private:
-        Solace::StringView      _description;
-        Action                  _callback;
+			return *this;
+		}
 
-        /// Options / flags that the command accepts.
-        std::vector<Option>   _options;
+		/// Find a sub-command by its name. Entries are small values, so the entry is returned by copy.
+		Solace::Optional<CommandEntry> findCommand(Solace::StringView name) const noexcept;
 
-        /// Sub-commands
-        CommandDict     _commands;
+	private:
+		/// Human readable description of the command.
+		Solace::StringView						_description;
 
-        /// Mandatory positional arguments
-        std::vector<Argument> _arguments;
-    };
+		/// Action to execute when the command is selected.
+		Action									_action;
 
+		/// Options / flags that the command accepts.
+		Solace::ArrayView<Option const>			_options;
 
-public:
+		/// Positional arguments of the command.
+		Solace::ArrayView<Argument const>		_arguments;
 
-    //!< Default prefix for flags and options
-    static const char DefaultPrefix;
+		/// Sub-commands
+		Solace::ArrayView<CommandEntry const>	_commands;
+	};
 
-    //!< Default value separator
-    static const char DefaultValueSeparator;
+	/// A command and the name that selects it.
+	struct CommandEntry {
+		Solace::StringView	name;
+		Command				command;
+	};
 
-public:
-
-    /// Default copy-constructor
-    Parser(Parser const& rhs) = delete;
-    Parser& operator= (Parser const& rhs) = delete;
-
-    /**
-     * Construct default command line parser.
-     *
-     * @param appDescription Human readable application description to be used by 'help'-type commands.
-     */
-	Parser(Solace::StringView appDescription) noexcept;
-
-    /**
-     * Construct a commandline parser with application description and a list of expected options.
-     * @param appDescription Hyman readable application description to be used by 'help'-type commands.
-     * @param options Initializer-list of command line options. @see CommandlineParser::options() for more info.
-     */
-    Parser(Solace::StringView appDescription, std::initializer_list<Option> options);
-
-
-    Parser& swap(Parser& rhs) noexcept {
-        using std::swap;
-        swap(_prefix, rhs._prefix);
-        swap(_valueSeparator, rhs._valueSeparator);
-        swap(_defaultAction, rhs._defaultAction);
-
-        return (*this);
-    }
-
-
+	/// What a successful parse produces: the action of the selected command.
 	using ParseResult = Command::Action;
 
-    /**
-     * Parse command line arguments and process all the flags.
-     * @param argc Number of command line arguments including name of the program at argv[0]
-     * @param argv An array of string that represent command line argument tokens.
-     * @return Result of parsing: Either a pointer to the parser or an error.
-     */
+	//!< Default prefix for flags and options
+	static constexpr char DefaultPrefix = '-';
+
+	//!< Default value separator
+	static constexpr char DefaultValueSeparator = '=';
+
+	/**
+	 * An option to print the application version.
+	 * @param appName Name of the application to print along with version.
+	 * @param appVersion Application version to be printed. Must outlive the option.
+	 * @return A parser option that when given by a user will result in a printing of the version info.
+	 */
+	static Option printVersion(Solace::StringView appName, Solace::Version const& appVersion);
+
+	/**
+	 * A command to print the application version.
+	 * @param appName Name of the application to print along with version.
+	 * @param appVersion Application version to be printed. Must outlive the command.
+	 * @return A command that prints the version info.
+	 */
+	static CommandEntry printVersionCmd(Solace::StringView appName, Solace::Version const& appVersion);
+
+	/**
+	 * An option to print help summary.
+	 * @return A parser option that when given by a user will result in a printing of short options summary.
+	 */
+	static Option printHelp();
+
+	/**
+	 * A command to print help summary.
+	 * @return A command that prints help summary.
+	 */
+	static CommandEntry printHelpCmd();
+
+public:
+
+	/**
+	 * Construct a command line parser.
+	 * The parser can neither be copied nor moved: it borrows arrays that are valid only where it was built.
+	 * @param appDescription Human readable application description to be used by 'help'-type commands.
+	 */
+	explicit Parser(Solace::StringView appDescription) noexcept;
+
+	Parser(Parser const& rhs) = delete;
+	Parser& operator= (Parser const& rhs) = delete;
+
+	/// Get prefix used to identify flags and options.
+	char optionPrefix() const noexcept { return _prefix; }
+
+	/// Set prefix used to identify flags and options.
+	Parser& optionPrefix(char prefixChar) & noexcept {
+		_prefix = prefixChar;
+
+		return *this;
+	}
+	Parser&& optionPrefix(char prefixChar) && noexcept { return Solace::mv(optionPrefix(prefixChar)); }
+
+	/// Get the character that separates an option name from its value, as in --name=value.
+	char valueSeparator() const noexcept { return _valueSeparator; }
+
+	/// Set the character that separates an option name from its value, as in --name=value.
+	Parser& valueSeparator(char value) & noexcept {
+		_valueSeparator = value;
+
+		return *this;
+	}
+	Parser&& valueSeparator(char value) && noexcept { return Solace::mv(valueSeparator(value)); }
+
+	/// Get human readable description of the application, displayed by help and version commands.
+	Solace::StringView description() const noexcept { return _defaultAction.description(); }
+
+	/// Set human-readable application description, to be displayed by 'help' and 'version' commands.
+	Parser& description(Solace::StringView desc) & noexcept {
+		_defaultAction.description(desc);
+
+		return *this;
+	}
+	Parser&& description(Solace::StringView desc) && noexcept { return Solace::mv(description(desc)); }
+
+	/// Options the application accepts before any command.
+	Solace::ArrayView<Option const> options() const noexcept { return _defaultAction.options(); }
+
+	Parser& options(Solace::ArrayView<Option const> value) & noexcept {
+		_defaultAction.options(value);
+
+		return *this;
+	}
+	Parser&& options(Solace::ArrayView<Option const> value) && noexcept { return Solace::mv(options(value)); }
+	template <std::size_t N>
+	Parser& options(Option const (&value)[N]) & noexcept { return options(Solace::ArrayView<Option const>{value}); }
+	template <std::size_t N>
+	Parser&& options(Option const (&value)[N]) && noexcept { return Solace::mv(options(value)); }
+	/// A braced list is only valid till the end of the expression: use it to build a temporary parser.
+	Parser&& options(std::initializer_list<Option> value) && noexcept {
+		return Solace::mv(options(Solace::arrayView(value.begin(), value.end())));
+	}
+	Parser& options(std::initializer_list<Option> value) & = delete;
+
+	/// Positional arguments of the application.
+	Solace::ArrayView<Argument const> arguments() const noexcept { return _defaultAction.arguments(); }
+
+	Parser& arguments(Solace::ArrayView<Argument const> value) & noexcept {
+		_defaultAction.arguments(value);
+
+		return *this;
+	}
+	Parser&& arguments(Solace::ArrayView<Argument const> value) && noexcept { return Solace::mv(arguments(value)); }
+	template <std::size_t N>
+	Parser& arguments(Argument const (&value)[N]) & noexcept {
+		return arguments(Solace::ArrayView<Argument const>{value});
+	}
+	template <std::size_t N>
+	Parser&& arguments(Argument const (&value)[N]) && noexcept { return Solace::mv(arguments(value)); }
+	/// A braced list is only valid till the end of the expression: use it to build a temporary parser.
+	Parser&& arguments(std::initializer_list<Argument> value) && noexcept {
+		return Solace::mv(arguments(Solace::arrayView(value.begin(), value.end())));
+	}
+	Parser& arguments(std::initializer_list<Argument> value) & = delete;
+
+	/// Commands of the application.
+	Solace::ArrayView<CommandEntry const> commands() const noexcept { return _defaultAction.commands(); }
+
+	Parser& commands(Solace::ArrayView<CommandEntry const> value) & noexcept {
+		_defaultAction.commands(value);
+
+		return *this;
+	}
+	Parser&& commands(Solace::ArrayView<CommandEntry const> value) && noexcept { return Solace::mv(commands(value)); }
+	template <std::size_t N>
+	Parser& commands(CommandEntry const (&value)[N]) & noexcept {
+		return commands(Solace::ArrayView<CommandEntry const>{value});
+	}
+	template <std::size_t N>
+	Parser&& commands(CommandEntry const (&value)[N]) && noexcept { return Solace::mv(commands(value)); }
+	/// A braced list is only valid till the end of the expression: use it to build a temporary parser.
+	Parser&& commands(std::initializer_list<CommandEntry> value) && noexcept {
+		return Solace::mv(commands(Solace::arrayView(value.begin(), value.end())));
+	}
+	Parser& commands(std::initializer_list<CommandEntry> value) & = delete;
+
+	/// The command that applies when no sub-command is given: the application itself.
+	Command const& defaultAction() const noexcept { return _defaultAction; }
+
+	/// Set the action to run when no sub-command is given.
+	Parser& defaultAction(Command::Action action) & noexcept {
+		_defaultAction.action(action);
+
+		return *this;
+	}
+	Parser&& defaultAction(Command::Action action) && noexcept { return Solace::mv(defaultAction(action)); }
+
+	/**
+	 * Parse command line arguments, writing values to the destinations of the options and arguments.
+	 * Parsing allocates no memory.
+	 * @param argc Number of command line arguments including name of the program at argv[0]
+	 * @param argv An array of string that represent command line argument tokens.
+	 * @return The action of the selected command, or an error. `--help` and `--version` return an error with
+	 * the ParserError::NoError code, after printing.
+	 */
 	Solace::Result<ParseResult, Error>
-	parse(int argc, const char* argv[]) const;
+	parse(int argc, char const* argv[]) const;
 
-    /**
-     * Parse command line arguments and process all the flags.
-     * @param argc Number of command line arguments including name of the program at argv[0]
-     * @param argv An array of string that represent command line argument tokens.
-     * @return Result of parsing: Either a pointer to the parser or an error.
-     */
+	/**
+	 * Parse command line arguments, writing values to the destinations of the options and arguments.
+	 * @param args Command line argument tokens, starting with the name of the program.
+	 * @return The action of the selected command, or an error.
+	 */
 	Solace::Result<ParseResult, Error>
-    parse(Solace::ArrayView<const char*> args) const;
+	parse(Solace::ArrayView<char const*> args) const;
 
-
-    /**
-     * Add an option to print application version.
-     * @param appName Name of the application to print along with version.
-     * @param appVersion Application version to be printed.
-     * @return A parser option that when given by a user will result in a printing of the version info.
-     */
-    static Option printVersion(Solace::StringView appName, Solace::Version const& appVersion);
-
-
-    /**
-     * Add a command to print application's version.
-     * @param appName Name of the application to print along with version.
-     * @param appVersion Application version to be printed.
-     * @return A parser command that when given by a user will result in a printing of the version info.
-     */
-    static Command::CommandDict::value_type
-    printVersionCmd(Solace::StringView appName, Solace::Version const& appVersion);
-
-
-    /**
-     * Add an option to print help summary.
-     * @return A parser option that when given by a user will result in a printing of
-     * short options summary.
-     */
-    static Option printHelp();
-
-    /**
-     * Add a command to print help summary.
-     * @return A parser command that when given by a user will result in a printing of help summary.
-     */
-    static Command::CommandDict::value_type printHelpCmd();
-
-
-    /**
-     * Get prefix used to identify flags and options.
-     * @return prefix for flags and options.
-     */
-    char optionPrefix() const noexcept { return _prefix; }
-
-    /**
-     * Set prefix used to identify flags and options.
-     * @param prefixChar A new value for the prefix character.
-     * @return Reference to this for fluent interface.
-     */
-    Parser& optionPrefix(char prefixChar) noexcept {
-        _prefix = prefixChar;
-        return *this;
-    }
-
-    /**
-     * Get prefix used to identify flags and options.
-     * @return prefix for flags and options.
-     */
-    char valueSeparator() const noexcept { return _valueSeparator; }
-
-    /**
-     * Set prefix used to identify flags and options.
-     * @param prefixChar A new value for the prefix character.
-     * @return Reference to this for fluent interface.
-     */
-    Parser& valueSeparator(char value) noexcept {
-        _valueSeparator = value;
-        return *this;
-    }
-
-
-    /**
-     * Get human readable description of the application, dispayed by help and version commands.
-     * @return Human readable application description string.
-     */
-    Solace::StringView description() const noexcept { return _defaultAction.description(); }
-
-    /**
-     * Set human-readable application description, to be dispayed by 'help' and 'version' commands.
-     * @param desc New value for human-readable application description string.
-     * @return Reference to this for fluent interface.
-     */
-    Parser& description(Solace::StringView desc) noexcept {
-        _defaultAction.description(desc);
-
-        return *this;
-    }
-
-    const std::vector<Option>& options() const noexcept       { return _defaultAction.options(); }
-    Parser& options(std::initializer_list<Option> options) {
-        _defaultAction.options(options);
-
-        return *this;
-    }
-
-    Command::CommandDict const& commands() const noexcept        { return _defaultAction.commands(); }
-    Parser& commands(std::initializer_list<Command::CommandDict::value_type> commands) {
-        _defaultAction.commands(commands);
-
-        return *this;
-    }
-
-    const std::vector<Argument>& arguments() const noexcept       { return _defaultAction.arguments(); }
-    Parser& arguments(std::initializer_list<Argument> arguments) {
-        _defaultAction.arguments(arguments);
-
-        return *this;
-    }
-
-    Command&        defaultAction() noexcept        { return _defaultAction; }
-    Command const&  defaultAction() const noexcept  { return _defaultAction; }
-
-    template<typename F>
-    Command const& defaultAction(F&& f) {
-		_defaultAction.action(Solace::fwd<F>(f));
-
-        return _defaultAction;
-    }
-
-protected:
 private:
 
-    /// Option prefix
-    char            _prefix;
+	/// Option prefix, like '-'
+	char			_prefix;
 
-    /// Value separator
-    char            _valueSeparator;
+	/// Value separator, key=value
+	char			_valueSeparator;
 
-    /// Default action to be produced when no other commands specified.
-    Command         _defaultAction;
+	/// Default action to be produced when no other commands specified.
+	Command			_defaultAction;
 };
-
-
-
-inline void swap(Parser::Option& lhs, Parser::Option& rhs) noexcept { lhs.swap(rhs); }
-
-inline void swap(Parser::Argument& lhs, Parser::Argument& rhs) noexcept { lhs.swap(rhs); }
-
-inline void swap(Parser::Command& lhs, Parser::Command& rhs) noexcept { lhs.swap(rhs); }
-
-inline void swap(Parser& lhs, Parser& rhs) noexcept { lhs.swap(rhs); }
 
 }  // End of namespace clime
 #endif  // CLIME_PARSER_HPP

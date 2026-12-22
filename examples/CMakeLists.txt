@@ -1,15 +1,13 @@
 # Build examples
 
-# CLI single command flavour:
-set(EXAMPLE_APPFRAMEWORK_SOURCE_FILES cli_single.cpp)
-add_executable(cli_single ${EXAMPLE_APPFRAMEWORK_SOURCE_FILES})
-target_link_libraries(cli_single PUBLIC ${PROJECT_NAME} ${CONAN_LIBS})
+add_executable(cli_single EXCLUDE_FROM_ALL cli_single.cpp)
+target_link_libraries(cli_single PRIVATE ${PROJECT_NAME})
 
-# CLI multi-command flavour:
-set(EXAMPLE_APPFRAMEWORK_SOURCE_FILES cli_multi.cpp)
-add_executable(cli_multi ${EXAMPLE_APPFRAMEWORK_SOURCE_FILES})
-target_link_libraries(cli_multi PUBLIC ${PROJECT_NAME} ${CONAN_LIBS})
+add_executable(cli_multi EXCLUDE_FROM_ALL cli_multi.cpp)
+target_link_libraries(cli_multi PRIVATE ${PROJECT_NAME})
 
+add_executable(cli_multivalue EXCLUDE_FROM_ALL cli_multivalue.cpp)
+target_link_libraries(cli_multivalue PRIVATE ${PROJECT_NAME})
 
 add_custom_target(examples
-    DEPENDS cli_multi cli_single)
+    DEPENDS cli_single cli_multi cli_multivalue)

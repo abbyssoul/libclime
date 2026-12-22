@@ -24,6 +24,8 @@
 
 #include "clime/parser.hpp"
 
+#include <vector>  // Values are collected into a container the caller owns
+
 
 namespace clime::extras {
 
@@ -43,6 +45,11 @@ struct MultivalueParser {
 		using namespace Solace;
 		using size_type = StringView::size_type;
 		Result<std::vector<Value>, Error> result{types::okTag, in_place};
+
+		// Splitting an empty string yields one empty segment, which is not a value: an empty list has no values.
+		if (value.empty()) {
+			return result;
+		}
 
 		auto& resultValues = *result;
 		value.split(",", [&result, &resultValues, this](StringView split, size_type i, size_type count) {

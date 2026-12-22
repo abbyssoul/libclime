@@ -25,48 +25,31 @@
 #include "errorCategory.hpp"
 
 #include <solace/posixErrorDomain.hpp>
-#include <solace/output_utils.hpp>
-
-#include <cstring>
-#include <cstdlib>
 
 
 using namespace Solace;
 using namespace clime;
 
 
-char const Parser::DefaultPrefix = '-';
-char const Parser::DefaultValueSeparator = '=';
-
-
+namespace /* anonymous */ {
 
 Result<void, Error>
 idleAction() noexcept {
-    return Ok();
+	return Ok();
 }
 
 
-Parser::Parser(StringView appDescription) noexcept
-	: _prefix{DefaultPrefix}
-	, _valueSeparator{DefaultValueSeparator}
-	, _defaultAction{mv(appDescription), idleAction}
-{
-}
+struct OptionToken {
+	StringView name;
+	Optional<StringView> value;
+};
 
 
-Parser::Parser(StringView appDescription, std::initializer_list<Option> options)
-	: _prefix{DefaultPrefix}
-	, _valueSeparator{DefaultValueSeparator}
-	, _defaultAction{mv(appDescription), idleAction, options}
-{
-}
-
-
-std::pair<StringView, Optional<StringView>>
+OptionToken
 parseOption(StringView arg, char prefix, char valueSeparator) noexcept {
     StringView::size_type const startIndex = (arg.substring(1).startsWith(prefix)) ? 2 : 1;
     if (startIndex >= arg.length()) {
-		return std::make_pair(StringView{}, none);
+		return {StringView{}, none};
     }
 
     auto endIndex = startIndex;
@@ -74,15 +57,17 @@ parseOption(StringView arg, char prefix, char valueSeparator) noexcept {
         ++endIndex;
     }
 
-    return (endIndex < arg.length())
-               ? std::make_pair(arg.substring(startIndex, endIndex), Optional<StringView>{arg.substring(endIndex + 1)})
-               : std::make_pair(arg.substring(startIndex), none);
+	if (endIndex < arg.length()) {
+		return {arg.substring(startIndex, endIndex), Optional<StringView>{arg.substring(endIndex + 1)}};
+	}
+
+	return {arg.substring(startIndex), none};
 }
 
 
-Result<uint32, Error>
+Result<Parser::Context::size_type, Error>
 parseOptions(Parser::Context const& cntx,
-             std::vector<Parser::Option> const& options,
+             ArrayView<Parser::Option const> options,
              char prefix, char separator) {
     auto firstPositionalArgument = cntx.offset;
 
@@ -103,13 +88,14 @@ parseOptions(Parser::Context const& cntx,
         }
 
         auto [argName, argValue] = parseOption(arg, prefix, separator);
+		auto const attachedValue = argValue;  // Given as --name=value
         auto consumeValue = false;
 
         if (argValue.isNone()) {  // No argument given in --opt=value format, need to examine next argv value
 			if (i + 1 < cntx.argv.size()) {  // Check there are more arguments in the argv, so we expect a value
 				auto nextArg = StringView{cntx.argv[i + 1]};
                 if (!nextArg.startsWith(prefix)) {
-                    argValue = std::move(nextArg);
+					argValue = mv(nextArg);
                     consumeValue = true;
                 }
             }
@@ -127,8 +113,10 @@ parseOptions(Parser::Context const& cntx,
 					return makeParserError(ParserError::ValueExpected, "No value given");
                 }
 
-                if (consumeValue &&
-					Parser::ArgumentValue::NotRequired != option.argumentExpectations()) {
+				// Only an option that requires a value takes the next argument. An optional value, such as a flag's,
+				// must be attached with '=': otherwise `--force target` would read "target" as the flag's value.
+				if (consumeValue &&
+					Parser::ArgumentValue::Required == option.argumentExpectations()) {
                     consumeValue = false;
                     // Adjust current index in the array
                     ++i;
@@ -137,9 +125,12 @@ parseOptions(Parser::Context const& cntx,
 
                 numberMatched += 1;
 
+				auto const valueGiven = (Parser::ArgumentValue::Required == option.argumentExpectations())
+						? argValue
+						: attachedValue;
 				auto r = option.match((Parser::ArgumentValue::NotRequired == option.argumentExpectations())
 									  ? none
-									  : argValue,
+									  : valueGiven,
 									  optCntx);
 				if (r.isSome()) {
 					return r.move();
@@ -156,13 +147,13 @@ parseOptions(Parser::Context const& cntx,
 }
 
 
-Result<uint32, Error>
+Result<Parser::Context::size_type, Error>
 parseArguments(Parser::Context const& cntx,
-               std::vector<Parser::Argument> const& arguments) {
+               ArrayView<Parser::Argument const> arguments) {
 
-    bool const expectsTrailingArgument = arguments.empty()
-            ? false
-            : arguments.back().isTrailing();
+	bool const expectsTrailingArgument = arguments.empty()
+			? false
+			: arguments[arguments.size() - 1].isTrailing();
 
     auto const nbPositionalArguments = cntx.argv.size() - cntx.offset;
 
@@ -177,27 +168,24 @@ parseArguments(Parser::Context const& cntx,
     auto positionalArgument = cntx.offset;
 
     // Parse array of strings until we error out or there is no more values to consume:
-    for (decltype(positionalArgument) i = 0;
-         i < arguments.size() && positionalArgument < cntx.argv.size();
+	for (decltype(positionalArgument) i = 0;
+		 i < arguments.size() && positionalArgument < cntx.argv.size();
          ++positionalArgument) {
 
-		// Check that we didn't hit argv end:
+		// Check that we didn't hit the end of argv:
         if (!cntx.argv[positionalArgument]) {
 			return makeParserError(ParserError::InvalidInput, "null string as input");
         }
 
-        auto& targetArg = arguments[i];
+		auto const& targetArg = arguments[i];
         auto const subCntx = cntx.withOffsetAndName(positionalArgument, targetArg.name());
 
         auto const arg = StringView {cntx.argv[positionalArgument]};
-        auto maybeError = targetArg.match(arg, subCntx);
-        if (maybeError) {
+		if (auto maybeError = targetArg.match(arg, subCntx)) {
 			return maybeError.move();
         }
 
-        if (i + 1 < arguments.size()) {
-            ++i;
-        } else if (!expectsTrailingArgument) {
+		if (i + 1 < arguments.size() || !expectsTrailingArgument) {
             ++i;
         }
     }
@@ -217,6 +205,7 @@ parseCommand(Parser::Command const& cmd, Parser::Context const& cntx) {
                                              cmd.options(),
                                              cntx.parser.optionPrefix(),
                                              cntx.parser.valueSeparator());
+
     if (!optionsParsingResult) {
 		return optionsParsingResult.moveError();
     }
@@ -228,12 +217,12 @@ parseCommand(Parser::Command const& cmd, Parser::Context const& cntx) {
 
         if (!cmd.commands().empty()) {
             auto const subcmdName = StringView {cntx.argv[positionalArgument]};
-            auto const cmdIt = cmd.commands().find(subcmdName);
-            if (cmdIt == cmd.commands().end()) {
+			auto const maybeEntry = cmd.findCommand(subcmdName);
+			if (!maybeEntry) {
 				return makeParserError(ParserError::UnexpectedValue, "Command not supported");
-            }
+			}
 
-            return parseCommand(cmdIt->second, cntx.withOffsetAndName(positionalArgument + 1, subcmdName));
+			return parseCommand((*maybeEntry).command, cntx.withOffsetAndName(positionalArgument + 1, subcmdName));
         } else if (!cmd.arguments().empty()) {
             auto parseResult = parseArguments(cntx.withOffsetAndName(positionalArgument, {}), cmd.arguments());
             if (!parseResult) {
@@ -248,7 +237,7 @@ parseCommand(Parser::Command const& cmd, Parser::Context const& cntx) {
     } else {
 		auto const& arguments = cmd.arguments();
 		if ((arguments.empty() && cmd.commands().empty()) ||
-			(!arguments.empty() && arguments.back().isTrailing())) {
+			(!arguments.empty() && arguments[arguments.size() - 1].isTrailing())) {
 			return Ok(cmd.action());
         }
 
@@ -257,8 +246,31 @@ parseCommand(Parser::Command const& cmd, Parser::Context const& cntx) {
 }
 
 
+}  // anonymous namespace
+
+
+Parser::Parser(StringView appDescription) noexcept
+	: _prefix{DefaultPrefix}
+	, _valueSeparator{DefaultValueSeparator}
+	, _defaultAction{appDescription, idleAction}
+{
+}
+
+
+Optional<Parser::CommandEntry>
+Parser::Command::findCommand(StringView name) const noexcept {
+	for (auto const& entry : _commands) {
+		if (entry.name == name) {
+			return Optional<CommandEntry>{entry};
+		}
+	}
+
+	return none;
+}
+
+
 Result<Parser::ParseResult, Error>
-Parser::parse(Solace::ArrayView<const char*> args) const {
+Parser::parse(Solace::ArrayView<char const*> args) const {
     if (args.empty()) {
         if (_defaultAction.arguments().empty() && _defaultAction.commands().empty()) {
 			return Ok(_defaultAction.action());
@@ -267,19 +279,19 @@ Parser::parse(Solace::ArrayView<const char*> args) const {
 		return makeParserError(ParserError::InvalidNumberOfArgs, "Not enough arguments");
     }
 
-    return parseCommand(_defaultAction, {
-                            args,
-                            1,
-                            args[0],
-                            *this});
+	return parseCommand(_defaultAction, {
+							args,
+							1,
+							args[0],
+							*this});
 }
 
 
 Result<Parser::ParseResult, Error>
-Parser::parse(int argc, const char* argv[]) const {
+Parser::parse(int argc, char const* argv[]) const {
 	if (argc < 0) {
 		return makeParserError(ParserError::InvalidNumberOfArgs, "Number of arguments can not be negative");
 	}
 
-	return parse(Solace::arrayView(argv, static_cast<size_t>(argc)));
+	return parse(arrayView(argv, static_cast<size_t>(argc)));
 }

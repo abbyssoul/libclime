@@ -20,18 +20,13 @@
 
 #include "clime/parser.hpp"
 #include "clime/utils.hpp"
-#include "clime/parseUtils.hpp"
 
 #include "errorCategory.hpp"
 
 #include <solace/posixErrorDomain.hpp>
 #include <solace/output_utils.hpp>
 
-#include <iomanip>
 #include <iostream>
-#include <sstream>  // std::stringstream
-
-#include <utility>
 
 
 using namespace Solace;
@@ -40,28 +35,40 @@ using namespace clime;
 
 namespace /* anonymous */ {
 
+/// Write `count` spaces, so that columns line up without formatting into a temporary string.
+void pad(std::ostream& output, size_t count) {
+	for (size_t i = 0; i < count; ++i) {
+		output.put(' ');
+	}
+}
+
+
 void formatOption(std::ostream& output, char prefixChar, Parser::Option const& option) {
-    std::stringstream s;
-    bool chained = false;
-    for (auto const& optName : option.names()) {
-        if (chained) {
-            s << ", ";
-        }
+	constexpr size_t NamesColumnWidth = 26;
 
-		s << prefixChar;
-        if (optName.length() == 1) {
-			s << optName;
-        } else {
-			s << prefixChar << optName;
-        }
+	output << "  ";
+	size_t namesWidth = 0;
+	bool chained = false;
+	for (auto const& optName : option.names()) {
+		if (chained) {
+			output << ", ";
+			namesWidth += 2;
+		}
 
-        chained = true;
-    }
+		output << prefixChar;
+		namesWidth += 1;
+		if (optName.length() != 1) {
+			output << prefixChar;
+			namesWidth += 1;
+		}
+		output << optName;
+		namesWidth += optName.length();
 
-	output << "  "
-		   << std::left << std::setw(26) << s.str()
-		   << option.description()
-		   << '\n';
+		chained = true;
+	}
+
+	pad(output, (namesWidth < NamesColumnWidth) ? NamesColumnWidth - namesWidth : 1);
+	output << option.description() << '\n';
 }
 
 
@@ -73,8 +80,7 @@ void formatCommand(std::ostream& output, StringView name, Parser::Command const&
 	// << std::left << std::setw(16) << name << ' ';
 
 	if (name.size() < 16) {
-		char fillBuffer[16] = "               ";
-		output.write(fillBuffer, 16 - name.size());
+		pad(output, 16 - name.size());
 	}
 
 	output << cmd.description()
@@ -84,11 +90,8 @@ void formatCommand(std::ostream& output, StringView name, Parser::Command const&
 }  // namespace
 
 
-void
-HelpFormatter::operator() (std::ostream& output,
-						   StringView progname,
-                           Parser::Command const& cmd
-                           ) {
+Result<void, Error>
+HelpFormatter::operator() (std::ostream& output, StringView progname, Parser::Command const& cmd) const {
 	output << "Usage: " << progname;  // Path::parse(c.argv[0]).getBasename();
 
     if (!cmd.options().empty()) {
@@ -121,16 +124,19 @@ HelpFormatter::operator() (std::ostream& output,
 		output << "Commands:\n";
 
         for (auto const& subcmd : cmd.commands()) {
-            formatCommand(output, subcmd.first, subcmd.second);
+            formatCommand(output, subcmd.name, subcmd.command);
         }
     }
+
+	return Ok();
 }
 
 
 
-void
-VersionPrinter::operator() (std::ostream& output) {
+Result<void, Error>
+VersionPrinter::operator() (std::ostream& output) const {
     output << _canonicalAppName << " " << _version << std::endl;
+	return Ok();
 }
 
 
@@ -148,20 +154,19 @@ Parser::printVersion(StringView appName, Version const& appVersion) {
 
 
 Parser::Option
-Parser::Parser::printHelp() {
+Parser::printHelp() {
 	return {{"h", "help"}, "Print help", Parser::ArgumentValue::Optional,
 			[](Optional<StringView> const& value, Context const& cntx) -> Optional<Error> {
 				auto printer = HelpFormatter{cntx.parser.optionPrefix()};
 
 				if (value) {
-					auto const& cmdIt = cntx.parser.commands().find(value.get());
-					if (cmdIt == cntx.parser.commands().end()) {
+					auto const maybeEntry = cntx.parser.defaultAction().findCommand(value.get());
+					if (!maybeEntry) {
 						return makeError(BasicError::InvalidInput, "help");
 					}
 
-					printer(std::cout,
-							cmdIt->first,
-							cmdIt->second);
+					auto const& entry = *maybeEntry;
+					printer(std::cout, entry.name, entry.command);
                 } else {
 					printer(std::cout,
 							cntx.argv[0],
@@ -173,27 +178,27 @@ Parser::Parser::printHelp() {
 }
 
 
-Parser::Command::CommandDict::value_type
+Parser::CommandEntry
 Parser::printVersionCmd(StringView appName, Version const& appVersion) {
-    return {"version", {
-                "Print version",
-                [appName, &appVersion]() -> Result<void, Error> {
-					VersionPrinter{appName, appVersion}(std::cout);
-                    return Ok();
-                }
-               }};
+	return {
+		StringView{"version"},
+		Parser::Command{"Print version", [appName, &appVersion]() -> Result<void, Error> {
+			return VersionPrinter{appName, appVersion}(std::cout);
+		}}
+	};
 }
 
 
-Parser::Command::CommandDict::value_type
+Parser::CommandEntry
 Parser::printHelpCmd() {
-    return {"help", {
+	return {
+		StringView{"help"},
+		Parser::Command {
             "Print help",
             []() -> Result<void, Error> {
-				HelpFormatter printer{Parser::DefaultPrefix};
-//                printer(std::cout);
-
+				// TODO(abbyssoul): An action has no parsing context, so it can not tell which parser to describe.
                 return Ok();
             }
-        }};
+		}
+	};
 }

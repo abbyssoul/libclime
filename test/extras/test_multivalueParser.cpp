@@ -30,14 +30,14 @@ using namespace clime;
 
 
 TEST(TestMultivalueParser, emptyParserHasNoValues) {
-	auto parser = extras::MultivalueParser<DialString, decltype(&tryParseDailString)>{&tryParseDailString};
+	auto parser = extras::MultivalueParser<DialString, decltype(&tryParseDialString)>{&tryParseDialString};
 	EXPECT_FALSE(parser.hasValues());
 }
 
 TEST(TestMultivalueParser, parseValidValueList) {
 	AtomValue expectedProtocols[] = { kProtocolTCP, kProtocolUnix, kProtocolTCP };
 
-	auto parser = extras::MultivalueParser<DialString, decltype(&tryParseDailString)>{&tryParseDailString};
+	auto parser = extras::MultivalueParser<DialString, decltype(&tryParseDialString)>{&tryParseDialString};
 	auto result = parser.parseValueList("tcp:localhost:1,unix:localhost:2,tcp:localhost:3");
 	EXPECT_TRUE(result.isOk());
 
@@ -51,14 +51,14 @@ TEST(TestMultivalueParser, parseValidValueList) {
 
 
 TEST(TestMultivalueParser, parseValueListWithInvalidValue) {
-	auto parser = extras::MultivalueParser<DialString, decltype(&tryParseDailString)>{&tryParseDailString};
+	auto parser = extras::MultivalueParser<DialString, decltype(&tryParseDialString)>{&tryParseDialString};
 	auto result = parser.parseValueList("tcp:localhost:1,ipCrazyAtom:knowhere,tcp:localhost:3");
 	EXPECT_TRUE(result.isError());
 }
 
 
 TEST(TestMultivalueParser, parseEmptyListIsOk) {
-	auto parser = extras::MultivalueParser<DialString, decltype(&tryParseDailString)>{&tryParseDailString};
+	auto parser = extras::MultivalueParser<DialString, decltype(&tryParseDialString)>{&tryParseDialString};
 	auto result = parser.parseValueList("");
 	EXPECT_TRUE(result.isOk());
 	EXPECT_EQ(0U, result.unwrap().size());
@@ -66,7 +66,7 @@ TEST(TestMultivalueParser, parseEmptyListIsOk) {
 
 
 TEST(TestMultivalueParser, parseList) {
-	auto parser = extras::MultivalueParser<DialString, decltype(&tryParseDailString)>{&tryParseDailString};
+	auto parser = extras::MultivalueParser<DialString, decltype(&tryParseDialString)>{&tryParseDialString};
 
 	AtomValue expectedProtocols[] = { kProtocolTCP, kProtocolUDP, kProtocolUnix, kProtocolTCP };
 	const char* argv[] = { "tcp:localhost:1,udp:10.0.0.3:123", "unix:localhost:2", "tcp:localhost:3"};
@@ -90,7 +90,7 @@ TEST(TestMultivalueParser, parseList) {
 }
 
 TEST(TestMultivalueParser, parseRepeatedOption) {
-	auto parser = extras::MultivalueParser<DialString, decltype(&tryParseDailString)>{&tryParseDailString};
+	auto parser = extras::MultivalueParser<DialString, decltype(&tryParseDialString)>{&tryParseDialString};
 
 	AtomValue expectedProtocols[] = { kProtocolTCP, kProtocolUDP, kProtocolUnix, kProtocolTCP };
 	const char* argv[] = {"test",
@@ -101,11 +101,11 @@ TEST(TestMultivalueParser, parseRepeatedOption) {
 	};
 
 	bool phonyOption;
-	auto cliParse = Parser("test_app", {
-							   {{"o"}, "phony option", &phonyOption},
-						 {{"H", "host"}, "repeatable option",
-						  clime::Parser::ArgumentValue::Required, std::ref(parser)}
-					 })
+	auto cliParse = Parser("test_app")
+			.options({
+				{{"o"}, "phony option", &phonyOption},
+				{{"H", "host"}, "repeatable option", clime::Parser::ArgumentValue::Required, std::ref(parser)}
+			})
 			.parse(arrayView(argv));
 
 	if (!cliParse) {

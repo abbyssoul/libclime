@@ -23,12 +23,14 @@
 #define CLIME_PARSEUTILS_HPP
 
 #include <solace/types.hpp>
-#include <solace/string.hpp>
+#include <solace/stringView.hpp>
 #include <solace/result.hpp>
 #include <solace/error.hpp>
 
 
 namespace clime {
+
+// Prefer textparse::parse<T>() from libtextparse, which these functions forward to.
 
 Solace::Result<bool, Solace::Error> tryParseBoolean(Solace::StringView value) noexcept;
 

@@ -18,11 +18,11 @@
  *
  *  Created by soultaker on 18/08/16.
 *******************************************************************************/
-
 #include "clime/parser.hpp"
-#include "clime/parseUtils.hpp"
 
 #include "errorCategory.hpp"
+
+#include <textparse/parse.hpp>
 
 
 using namespace Solace;
@@ -31,298 +31,215 @@ using namespace clime;
 
 namespace /* anonymous */ {
 
-Optional<Error>
-formatOptionalError(char const* SOLACE_UNUSED(inputType),
-					StringView name,
-					const char* SOLACE_UNUSED(expectedType),
-					StringView SOLACE_UNUSED(value)) noexcept {
-	return makeParserError(ParserError::OptionParsing, name);
-}
+/// Parse a value into the caller's destination. Holds only a pointer, so options stay small and copyable.
+template <typename T>
+struct ValueParser {
+	T* dest;
+
+	Optional<Error> parse(StringView value, Parser::Context const& context) const noexcept {
+		auto maybeValue = textparse::parse<T>(value);
+		if (!maybeValue) {
+			return makeParserError(ParserError::OptionParsing, context.name);
+		}
+
+		*dest = *maybeValue;
+
+		return none;
+	}
+
+	/// Called as an option callback.
+	Optional<Error> operator() (Optional<StringView> const& value, Parser::Context const& context) const noexcept {
+		if (!value) {
+			return makeParserError(ParserError::ValueExpected, context.name);
+		}
+
+		return parse(*value, context);
+	}
+
+	/// Called as an argument callback.
+	Optional<Error> operator() (StringView value, Parser::Context const& context) const noexcept {
+		return parse(value, context);
+	}
+};
 
 
-template<typename T>
-Optional<Error>
-parseIntArgument(T* dest, StringView value, Parser::Context const& cntx) {
-	auto val = tryParse<T>(value);
-    if (val) {
-        *dest = static_cast<T>(val.unwrap());
-        return none;
-    }
+/// A flag: given alone it means true, otherwise its value is parsed as a boolean, as in --flag=no.
+struct FlagParser {
+	bool* dest;
 
-	return makeParserError(ParserError::OptionParsing, cntx.name);  // val.moveError();
-}
+	Optional<Error> operator() (Optional<StringView> const& value, Parser::Context const& context) const noexcept {
+		if (!value) {
+			*dest = true;
+
+			return none;
+		}
+
+		return ValueParser<bool>{dest}.parse(*value, context);
+	}
+};
 
 
+struct StringViewWriter {
+	StringView* dest;
 
-Optional<Error>
-parseBoolean(bool* dest, StringView value) {
-    auto val = tryParse<bool>(value);
-    if (val) {
-        *dest = val.unwrap();
-        return none;
-    }
+	Optional<Error> operator() (Optional<StringView> const& value, Parser::Context const& context) const noexcept {
+		if (!value) {
+			return makeParserError(ParserError::ValueExpected, context.name);
+		}
 
-	return val.moveError();
-}
+		*dest = *value;
 
+		return none;
+	}
+
+	Optional<Error> operator() (StringView value, Parser::Context const&) const noexcept {
+		*dest = value;
+
+		return none;
+	}
+};
 
 }  // anonymous namespace
 
 
-Parser::Option::Option(std::initializer_list<StringLiteral> arg, StringLiteral desc, StringView* dest)
-	: Option{arg, desc, ArgumentValue::Required,
-		[dest](Optional<StringView> const& value, Context const&) -> Optional<Error> {
-            *dest = value.get();
-
-            return none;
-		}}
+Parser::Option::Option(std::initializer_list<StringLiteral> names,
+					   StringLiteral description,
+					   ArgumentValue expectsArgument,
+					   OptionCallback callback)
+	: _description{description}
+	, _expectsArgument{expectsArgument}
+	, _callback{callback}
 {
+	assertTrue(names.size() <= MaxNames, "Parser::Option: too many names");
+	for (auto const& name : names) {
+		_names[_nNames] = name;
+		_nNames += 1;
+	}
 }
 
+Parser::Option::Option(std::initializer_list<StringLiteral> names, StringLiteral desc, StringView* dest)
+	: Option{names, desc, ArgumentValue::Required, StringViewWriter{dest}}
+{}
 
-Parser::Option::Option(std::initializer_list<StringLiteral> arg, StringLiteral desc, int8* dest)
-	: Option{arg, desc, ArgumentValue::Required,
-        [dest](Optional<StringView> const& value, Context const& context) {
-                 return parseIntArgument(dest, value.get(), context);
-		}}
-{
-}
+Parser::Option::Option(std::initializer_list<StringLiteral> names, StringLiteral desc, int8* dest)
+	: Option{names, desc, ArgumentValue::Required, ValueParser<int8>{dest}}
+{}
 
 Parser::Option::Option(std::initializer_list<StringLiteral> names, StringLiteral desc, uint8* dest)
-	: Option{names, desc, ArgumentValue::Required,
-             [dest](Optional<StringView> const& value, Context const& context) {
-                 return parseIntArgument(dest, value.get(), context);
-			 }}
-{
-}
-
+	: Option{names, desc, ArgumentValue::Required, ValueParser<uint8>{dest}}
+{}
 
 Parser::Option::Option(std::initializer_list<StringLiteral> names, StringLiteral desc, int16* dest)
-	: Option{names, desc, ArgumentValue::Required,
-             [dest](Optional<StringView> const& value, Context const& context) {
-                 return parseIntArgument(dest, value.get(), context);
-			 }}
-{
-}
+	: Option{names, desc, ArgumentValue::Required, ValueParser<int16>{dest}}
+{}
 
 Parser::Option::Option(std::initializer_list<StringLiteral> names, StringLiteral desc, uint16* dest)
-	: Option{names, desc, ArgumentValue::Required,
-             [dest](Optional<StringView> const& value, Context const& context) {
-                 return parseIntArgument(dest, value.get(), context);
-			 }}
-{
-}
-
+	: Option{names, desc, ArgumentValue::Required, ValueParser<uint16>{dest}}
+{}
 
 Parser::Option::Option(std::initializer_list<StringLiteral> names, StringLiteral desc, int32* dest)
-	: Option{names, desc, ArgumentValue::Required,
-             [dest](Optional<StringView> const& value, Context const& context) {
-                 return parseIntArgument(dest, value.get(), context);
-			 }}
-{
-}
-
+	: Option{names, desc, ArgumentValue::Required, ValueParser<int32>{dest}}
+{}
 
 Parser::Option::Option(std::initializer_list<StringLiteral> names, StringLiteral desc, uint32* dest)
-	: Option{names, desc, ArgumentValue::Required,
-             [dest](Optional<StringView> const& value, Context const& context) {
-                 return parseIntArgument(dest, value.get(), context);
-			 }}
-{
-}
-
+	: Option{names, desc, ArgumentValue::Required, ValueParser<uint32>{dest}}
+{}
 
 Parser::Option::Option(std::initializer_list<StringLiteral> names, StringLiteral desc, int64* dest)
-	: Option{names, desc, ArgumentValue::Required,
-             [dest](Optional<StringView> const& value, Context const& context) {
-                 return parseIntArgument(dest, value.get(), context);
-			 }}
-{
-}
+	: Option{names, desc, ArgumentValue::Required, ValueParser<int64>{dest}}
+{}
 
 Parser::Option::Option(std::initializer_list<StringLiteral> names, StringLiteral desc, uint64* dest)
-	: Option{names, desc, ArgumentValue::Required,
-             [dest](Optional<StringView> const& value, Context const& context) {
-                 return parseIntArgument(dest, value.get(), context);
-			 }}
-{
-}
+	: Option{names, desc, ArgumentValue::Required, ValueParser<uint64>{dest}}
+{}
 
 Parser::Option::Option(std::initializer_list<StringLiteral> names, StringLiteral desc, float32* dest)
-	: Option{names, desc, ArgumentValue::Required,
-             [dest](Optional<StringView> const& value, Context const& context) -> Optional<Error> {
-                char* pEnd = nullptr;
-                // FIXME(abbyssoul): not safe use of data
-                auto val = strtof(value.get().data(), &pEnd);
-
-                if (!pEnd || pEnd == value.get().data()) {  // No conversion has been done
-					return formatOptionalError("Option", context.name, "float32", value.get());
-                }
-
-                *dest = static_cast<float32>(val);
-
-                return none;
-			}}
-{
-}
+	: Option{names, desc, ArgumentValue::Required, ValueParser<float32>{dest}}
+{}
 
 Parser::Option::Option(std::initializer_list<StringLiteral> names, StringLiteral desc, float64* dest)
-	: Option{names, desc, ArgumentValue::Required,
-             [dest](Optional<StringView> const& value, Context const& context) -> Optional<Error> {
-                char* pEnd = nullptr;
-                // FIXME(abbyssoul): not safe use of data
-                auto val = strtod(value.get().data(), &pEnd);
-
-                if (!pEnd || pEnd == value.get().data()) {  // No conversion has been done
-					return formatOptionalError("Option", context.name, "float64", value.get());
-                }
-
-                *dest = static_cast<float64>(val);
-
-                return none;
-			 }}
-{
-}
-
+	: Option{names, desc, ArgumentValue::Required, ValueParser<float64>{dest}}
+{}
 
 Parser::Option::Option(std::initializer_list<StringLiteral> names, StringLiteral desc, bool* dest)
-	: Option{names, desc, ArgumentValue::Optional,
-             [dest](Optional<StringView> const& value, Context const&) -> Optional<Error> {
-				if (value) {
-					return parseBoolean(dest, *value);
-                }
-
-                *dest = true;
-
-                return none;
-			}}
-{
-}
-
-
-
-Parser::Argument::Argument(StringLiteral name, StringLiteral description, int8* dest)
-	: Argument{name, description,
-			   [dest](StringView value, Context const& context) { return parseIntArgument(dest, value, context); }}
-{
-}
-
-Parser::Argument::Argument(StringLiteral name, StringLiteral description, uint8* dest)
-	: Argument{name, description,
-			   [dest](StringView value, Context const& context) { return parseIntArgument(dest, value, context); }}
-{
-}
-
-Parser::Argument::Argument(StringLiteral name, StringLiteral description, int16* dest)
-	: Argument{name, description,
-			   [dest](StringView value, Context const& context) { return parseIntArgument(dest, value, context); }}
-
-{
-}
-
-Parser::Argument::Argument(StringLiteral name, StringLiteral description, uint16* dest)
-	: Argument{name, description,
-			   [dest](StringView value, Context const& context) { return parseIntArgument(dest, value, context); }}
-
-{
-}
-
-Parser::Argument::Argument(StringLiteral name, StringLiteral description, int32* dest)
-	: Argument{name, description,
-			   [dest](StringView value, Context const& context) { return parseIntArgument(dest, value, context); }}
-
-{
-}
-
-Parser::Argument::Argument(StringLiteral name, StringLiteral description, uint32* dest)
-	: Argument{name, description,
-			   [dest](StringView value, Context const& context) { return parseIntArgument(dest, value, context); }}
-
-{
-}
-
-Parser::Argument::Argument(StringLiteral name, StringLiteral description, int64* dest)
-	: Argument{name, description,
-			   [dest](StringView value, Context const& context) { return parseIntArgument(dest, value, context); }}
-
-{
-}
-
-Parser::Argument::Argument(StringLiteral name, StringLiteral description, uint64* dest)
-	: Argument{name, description,
-			   [dest](StringView value, Context const& context) { return parseIntArgument(dest, value, context); }}
-
-{
-}
-
-Parser::Argument::Argument(StringLiteral name, StringLiteral description, float32* dest)
-	: Argument{name, description,
-                [dest](StringView value, Context const& context) {
-                    char* pEnd = nullptr;
-                    // FIXME(abbyssoul): not safe use of data
-                    *dest = strtof(value.data(), &pEnd);
-
-                    return (!pEnd || pEnd == value.data())
-							   ? formatOptionalError("Argument", context.name, "float32", value)
-                               : none;
-			   }}
-{
-}
-
-
-Parser::Argument::Argument(StringLiteral name, StringLiteral description, float64* dest)
-	: Argument{name, description,
-                [dest](StringView value, Context const& context) {
-                    char* pEnd = nullptr;
-                    // FIXME(abbyssoul): not safe use of data
-                    *dest = strtod(value.data(), &pEnd);
-
-                    return (!pEnd || pEnd == value.data())
-							   ? formatOptionalError("Argument", context.name, "float64", value)
-                               : none;
-			   }}
-{
-}
-
-
-Parser::Argument::Argument(StringLiteral name, StringLiteral description, bool* dest)
-	: Argument{name, description, [dest](StringView value, Context const&) { return parseBoolean(dest, value); }}
-{
-}
+	: Option{names, desc, ArgumentValue::Optional, FlagParser{dest}}
+{}
 
 
 Parser::Argument::Argument(StringLiteral name, StringLiteral description, StringView* dest)
-	: Argument{name, description, [dest](StringView value, Context const&) { *dest = value; return none; }}
-{
-}
+	: Argument{name, description, StringViewWriter{dest}}
+{}
+
+Parser::Argument::Argument(StringLiteral name, StringLiteral description, int8* dest)
+	: Argument{name, description, ValueParser<int8>{dest}}
+{}
+
+Parser::Argument::Argument(StringLiteral name, StringLiteral description, uint8* dest)
+	: Argument{name, description, ValueParser<uint8>{dest}}
+{}
+
+Parser::Argument::Argument(StringLiteral name, StringLiteral description, int16* dest)
+	: Argument{name, description, ValueParser<int16>{dest}}
+{}
+
+Parser::Argument::Argument(StringLiteral name, StringLiteral description, uint16* dest)
+	: Argument{name, description, ValueParser<uint16>{dest}}
+{}
+
+Parser::Argument::Argument(StringLiteral name, StringLiteral description, int32* dest)
+	: Argument{name, description, ValueParser<int32>{dest}}
+{}
+
+Parser::Argument::Argument(StringLiteral name, StringLiteral description, uint32* dest)
+	: Argument{name, description, ValueParser<uint32>{dest}}
+{}
+
+Parser::Argument::Argument(StringLiteral name, StringLiteral description, int64* dest)
+	: Argument{name, description, ValueParser<int64>{dest}}
+{}
+
+Parser::Argument::Argument(StringLiteral name, StringLiteral description, uint64* dest)
+	: Argument{name, description, ValueParser<uint64>{dest}}
+{}
+
+Parser::Argument::Argument(StringLiteral name, StringLiteral description, float32* dest)
+	: Argument{name, description, ValueParser<float32>{dest}}
+{}
+
+Parser::Argument::Argument(StringLiteral name, StringLiteral description, float64* dest)
+	: Argument{name, description, ValueParser<float64>{dest}}
+{}
+
+Parser::Argument::Argument(StringLiteral name, StringLiteral description, bool* dest)
+	: Argument{name, description, ValueParser<bool>{dest}}
+{}
 
 
 bool
 Parser::Argument::isTrailing() const noexcept {
-    return name().equals("*");
+	return name().equals("*");
 }
 
 
 bool
 Parser::Option::isMatch(StringView name) const noexcept {
-    for (const auto& optName : _names) {
-        if (optName == name) {
-            return true;
-        }
-    }
+	for (auto const& optName : names()) {
+		if (optName == name) {
+			return true;
+		}
+	}
 
-    return false;
+	return false;
 }
 
 
 Optional<Error>
 Parser::Option::match(Optional<StringView> const& value, Context const& cntx) const {
-    return _callback(value, cntx);
+	return _callback(value, cntx);
 }
 
 
 Optional<Error>
-Parser::Argument::match(StringView const& value, Context const& cntx) const {
-    return _callback(value, cntx);
+Parser::Argument::match(StringView value, Context const& cntx) const {
+	return _callback(value, cntx);
 }
-

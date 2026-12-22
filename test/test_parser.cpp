@@ -26,9 +26,26 @@
 
 #include <gtest/gtest.h>
 
+#include <functional>  // std::ref
+
 
 using namespace Solace;
 using namespace clime;
+
+
+
+struct MockCommand {
+	Result<void, Error> operator() () noexcept{
+		wasCalled = true;
+		nCalls += 1;
+		return Ok();
+	}
+
+	uint	nCalls{0};
+	bool	wasCalled{false};
+};
+
+
 
 
 class TestCommandlineParser: public ::testing::Test {
@@ -40,9 +57,10 @@ public:
         T parsedValue { 0 };
 
         const char* argv[] = {"prog", "-x", strArg, nullptr};
-        auto const result = Parser("Something awesome", {
-                              {{"x", "xxx"}, "Something", &parsedValue}
-                          })
+		auto const result = Parser{"something-awesome"}
+				.options({
+				{{"x", "xxx"}, "Something", &parsedValue}
+			})
                 .parse(countArgc(argv), argv);
 
         EXPECT_EQ(static_cast<T>(expectedValue), parsedValue);
@@ -65,7 +83,7 @@ public:
 
 
 TEST_F(TestCommandlineParser, parseNullString) {
-    EXPECT_TRUE(Parser("Something awesome")
+	EXPECT_TRUE(Parser("something-awesome")
                     .parse(0, nullptr)
                     .isOk());
 }
@@ -73,11 +91,11 @@ TEST_F(TestCommandlineParser, parseNullString) {
 TEST_F(TestCommandlineParser, parseEmptyString) {
     const char* argv[] = {""};
 
-    EXPECT_TRUE(Parser("Something awesome")
+	EXPECT_TRUE(Parser("something-awesome")
                     .parse(0, argv)
                     .isOk());
 
-    EXPECT_TRUE(Parser("Something awesome")
+	EXPECT_TRUE(Parser("something-awesome")
                     .parse(1, argv)
                     .isOk());
 }
@@ -85,7 +103,7 @@ TEST_F(TestCommandlineParser, parseEmptyString) {
 TEST_F(TestCommandlineParser, parseOneArgumentString) {
     const char* argv[] = {"blarg!"};
 
-    EXPECT_TRUE(Parser("Something awesome", {})
+	EXPECT_TRUE(Parser("something-awesome")
                     .parse(1, argv)
                     .isOk());
 }
@@ -93,7 +111,7 @@ TEST_F(TestCommandlineParser, parseOneArgumentString) {
 TEST_F(TestCommandlineParser, parseNegativeNumberOfArgument) {
     const char* argv[] = {"blarg!"};
 
-    EXPECT_TRUE(Parser("Something awesome")
+	EXPECT_TRUE(Parser("something-awesome")
                     .parse(-31, argv)
                     .isError());
 }
@@ -203,20 +221,22 @@ TEST_F(TestCommandlineParser, testBoolWithNoArgument) {
     int vValue = 0;
 
     const char* argv[] = {"prog", "--xxx", "-V", "321", nullptr};
-    const char* appDesc = "Something awesome";
-    Parser(appDesc, {
-                            {{"x", "xxx"}, "Something", &xValue},
-                            {{"V", "vvv"}, "Something else", &vValue}
-                        })
-            .parse(countArgc(argv), argv)
-            .then([&parsedSuccessully](Parser::ParseResult&&) {parsedSuccessully = true; })
-            .orElse([&parsedSuccessully](Error&& e) {
-                    parsedSuccessully = false;
+	Parser::Option options[] = {
+		{{"x", "xxx"}, "Something", &xValue},
+		{{"V", "vvv"}, "Something else", &vValue}
+	};
 
-                    FAIL() << e;
-                });
+	Parser{"something-awesome"}
+		.options(options)
+		.parse(countArgc(argv), argv)
+	.then([&parsedSuccessully](Parser::ParseResult&&) {parsedSuccessully = true; })
+	.orElse([&parsedSuccessully](Error&& e) {
+		parsedSuccessully = false;
 
-    EXPECT_TRUE(parsedSuccessully);
+		FAIL() << e;
+	});
+
+	EXPECT_TRUE(parsedSuccessully);
     EXPECT_EQ(true, xValue);
     EXPECT_EQ(321, vValue);
 }
@@ -226,10 +246,11 @@ TEST_F(TestCommandlineParser, testUnrecognizedArgument) {
     int xValue = 0;
 
     const char* argv[] = {"prog", "--xxx", "756", "--unknown", nullptr};
-    const char* appDesc = "Something awesome";
-    Parser(appDesc, {
-                            {{"x", "xxx"}, "Something", &xValue}
-                        })
+	const char* appDesc = "something-awesome";
+	Parser{appDesc}
+			.options({
+				{{"x", "xxx"}, "Something", &xValue}
+			})
             .parse(countArgc(argv), argv)
             .then([&parsedSuccessully](Parser::ParseResult&&) {parsedSuccessully = true; })
             .orElse([&parsedSuccessully](Error&&){parsedSuccessully = false;});
@@ -244,10 +265,11 @@ TEST_F(TestCommandlineParser, testOptionalValueAndUnrecognizedArgument) {
     bool xValue = false;
 
     const char* argv[] = {"prog", "-v", "--unknown", "blah!", nullptr};
-    const char* appDesc = "Something awesome";
-    Parser(appDesc, {
-                            {{"v", "vvv"}, "Something", &xValue}
-                        })
+	const char* appDesc = "something-awesome";
+	Parser(appDesc)
+			.options({
+				{{"v", "vvv"}, "Something", &xValue}
+			})
             .parse(countArgc(argv), argv)
             .then([&parsedSuccessully](Parser::ParseResult&&) {parsedSuccessully = true; })
             .orElse([&parsedSuccessully](Error&&) {parsedSuccessully = false;});
@@ -262,13 +284,14 @@ TEST_F(TestCommandlineParser, testNoShortValue) {
     int xValue = 0;
 
     const char* argv[] = {"prog", "-x", nullptr};
-    const char* appDesc = "Something awesome";
-    Parser(appDesc, {
-                            {{"x", "xxx"}, "Something", &xValue}
-                        })
-            .parse(countArgc(argv), argv)
-            .then([&parsedSuccessully](Parser::ParseResult&&) {parsedSuccessully = true; })
-            .orElse([&parsedSuccessully](Error&&) {parsedSuccessully = false;});
+	const char* appDesc = "something-awesome";
+	Parser{appDesc}
+		.options({
+				{{"x", "xxx"}, "Something", &xValue}
+			})
+		.parse(countArgc(argv), argv)
+		.then([&parsedSuccessully](Parser::ParseResult&&) {parsedSuccessully = true; })
+		.orElse([&parsedSuccessully](Error&&) {parsedSuccessully = false;});
 
 
     EXPECT_TRUE(!parsedSuccessully);
@@ -281,13 +304,14 @@ TEST_F(TestCommandlineParser, testNoLongValue) {
     int xValue = 0;
 
     const char* argv[] = {"prog", "--xxx", nullptr};
-    const char* appDesc = "Something awesome";
-    Parser(appDesc, {
-                            {{"x", "xxx"}, "Something", &xValue}
-                        })
-            .parse(countArgc(argv), argv)
-            .then([&parsedSuccessully](Parser::ParseResult&&) {parsedSuccessully = true; })
-            .orElse([&parsedSuccessully](Error&&){parsedSuccessully = false;});
+	const char* appDesc = "something-awesome";
+	Parser(appDesc)
+		.options({
+				{{"x", "xxx"}, "Something", &xValue}
+			})
+		.parse(countArgc(argv), argv)
+		.then([&parsedSuccessully](Parser::ParseResult&&) {parsedSuccessully = true; })
+		.orElse([&parsedSuccessully](Error&&){parsedSuccessully = false;});
 
 
     EXPECT_TRUE(!parsedSuccessully);
@@ -300,10 +324,11 @@ TEST_F(TestCommandlineParser, testInvalidValueType) {
     int xValue = 0;
 
     const char* argv[] = {"prog", "--xxx", "BHAL!", nullptr};
-    const char* appDesc = "Something awesome";
-    Parser(appDesc, {
-                            {{"x", "xxx"}, "Something", &xValue}
-                        })
+	const char* appDesc = "something-awesome";
+	Parser(appDesc)
+			.options({
+				{{"x", "xxx"}, "Something", &xValue}
+			})
             .parse(countArgc(argv), argv)
             .then([&parsedSuccessully](Parser::ParseResult&&) {parsedSuccessully = true; })
             .orElse([&parsedSuccessully](Error&&){parsedSuccessully = false;});
@@ -318,12 +343,14 @@ TEST_F(TestCommandlineParser, testEmptyName) {
     int xValue = 0;
 
     const char* argv[] = {"prog", "", "-xy", "32", nullptr};
-    const char* appDesc = "Something awesome";
-    Parser(appDesc, {{{"x", "xxx"}, "Something", &xValue}})
-            .parse(countArgc(argv), argv)
-            .then([&parsedSuccessully](Parser::ParseResult&&) {parsedSuccessully = true; })
-            .orElse([&parsedSuccessully](Error&&){parsedSuccessully = false;});
-
+	const char* appDesc = "something-awesome";
+	Parser{appDesc}
+		.options({
+				{{"x", "xxx"}, "Something", &xValue}
+			})
+		.parse(countArgc(argv), argv)
+		.then([&parsedSuccessully](Parser::ParseResult&&) {parsedSuccessully = true; })
+		.orElse([&parsedSuccessully](Error&&){parsedSuccessully = false;});
 
     EXPECT_EQ(0, xValue);
     EXPECT_TRUE(!parsedSuccessully);
@@ -334,11 +361,14 @@ TEST_F(TestCommandlineParser, testSinglePrefix) {
     int xValue = 0;
 
     const char* argv[] = {"prog", "-", "32", nullptr};
-    const char* appDesc = "Something awesome";
-    Parser(appDesc, {{{"x", "xxx"}, "Something", &xValue}})
-            .parse(countArgc(argv), argv)
-            .then([&parsedSuccessully](Parser::ParseResult&&) {parsedSuccessully = true; })
-            .orElse([&parsedSuccessully](Error&&){parsedSuccessully = false;});
+	const char* appDesc = "something-awesome";
+	Parser{appDesc}
+		.options({
+				{{"x", "xxx"}, "Something", &xValue}
+			})
+		.parse(countArgc(argv), argv)
+		.then([&parsedSuccessully](Parser::ParseResult&&) {parsedSuccessully = true; })
+		.orElse([&parsedSuccessully](Error&&){parsedSuccessully = false;});
 
 
     EXPECT_EQ(0, xValue);
@@ -350,12 +380,14 @@ TEST_F(TestCommandlineParser, testDoublePrefix) {
     int xValue = 0;
 
     const char* argv[] = {"prog", "--", "BHAL!", nullptr};
-    const char* appDesc = "Something awesome";
-    Parser(appDesc, {{{"x", "xxx"}, "Something", &xValue}})
-            .parse(countArgc(argv), argv)
-            .then([&parsedSuccessully](Parser::ParseResult&&) {parsedSuccessully = true; })
-            .orElse([&parsedSuccessully](Error&&){parsedSuccessully = false;});
-
+	const char* appDesc = "something-awesome";
+	Parser{appDesc}
+		.options({
+				{{"x", "xxx"}, "Something", &xValue}
+			})
+		.parse(countArgc(argv), argv)
+		.then([&parsedSuccessully](Parser::ParseResult&&) {parsedSuccessully = true; })
+		.orElse([&parsedSuccessully](Error&&){parsedSuccessully = false;});
 
     EXPECT_EQ(0, xValue);
     EXPECT_TRUE(!parsedSuccessully);
@@ -369,20 +401,20 @@ TEST_F(TestCommandlineParser, testCustomHandlerLong) {
     const StringView zExpValue("somethin");
 
     const char* argv[] = {"prog", "--xxx", "756", "--zva", "somethin", nullptr};
-    const char* appDesc = "Something awesome";
-    Parser(appDesc, {
-                    {{"x", "xxx"}, "Something", &xValue},
-                    {{"z", "zva"}, "Custom arg", Parser::ArgumentValue::Required,
-                    [&customCalled, &zValue](const Optional<StringView>& value, const Parser::Context&) {
-                        customCalled = true;
-                        zValue = value.get();
-
-                        return none;
-                    }}
-                })
-            .parse(countArgc(argv), argv)
-            .then([&parsedSuccessully](Parser::ParseResult&&) { parsedSuccessully = true; })
-            .orElse([&parsedSuccessully](Error&&) { parsedSuccessully = false; });
+	const char* appDesc = "something-awesome";
+	Parser{appDesc}
+		.options({
+				{{"x", "xxx"}, "Something", &xValue},
+				{{"z", "zva"}, "Custom arg", Parser::ArgumentValue::Required,
+						   [&customCalled, &zValue](const Optional<StringView>& value, const Parser::Context&) {
+							   customCalled = true;
+							   zValue = value.get();
+							   return none;
+						   }}
+			})
+		.parse(countArgc(argv), argv)
+		.then([&parsedSuccessully](Parser::ParseResult&&) { parsedSuccessully = true; })
+		.orElse([&parsedSuccessully](Error&&) { parsedSuccessully = false; });
 
 
     EXPECT_TRUE(parsedSuccessully);
@@ -399,20 +431,22 @@ TEST_F(TestCommandlineParser, testCustomHandlerShort) {
     const StringView zExpValue("somethin2");
 
     const char* argv[] = {"prog", "--xxx", "756", "-z", "somethin2", nullptr};
-    const char* appDesc = "Something awesome";
-    Parser(appDesc, {
-                    {{"x", "xxx"}, "Something", &xValue},
-                    {{"z", "zve"}, "Custom arg", Parser::ArgumentValue::Required,
+	const char* appDesc = "something-awesome";
+	Parser{appDesc}
+		.options({
+				{{"x", "xxx"}, "Something", &xValue},
+				{{"z", "zve"}, "Custom arg", Parser::ArgumentValue::Required,
                     [&customCalled, &zValue](const Optional<StringView>& value, const Parser::Context&) {
                         customCalled = true;
                         zValue = value.get();
 
                         return none;
-                    }}
-                })
-            .parse(countArgc(argv), argv)
-            .then([&parsedSuccessully](Parser::ParseResult&&) {parsedSuccessully = true; })
-            .orElse([&parsedSuccessully](Error){parsedSuccessully = false;});
+					}
+				}
+			})
+		.parse(countArgc(argv), argv)
+		.then([&parsedSuccessully](Parser::ParseResult&&) {parsedSuccessully = true; })
+		.orElse([&parsedSuccessully](Error){parsedSuccessully = false;});
 
 
     EXPECT_TRUE(parsedSuccessully);
@@ -427,18 +461,19 @@ TEST_F(TestCommandlineParser, testCustomNoValue) {
     StringView zValue;
 
     const char* argv[] = {"prog", "--xxx", "756", "-z", nullptr};
-    const char* appDesc = "Something awesome";
-    auto const result = Parser(appDesc, {
-                    {{"x", "xxx"}, "Something", &xValue},
-                    {{"z", "zve"}, "Custom arg", Parser::ArgumentValue::Required,
-                    [&customCalled, &zValue](const Optional<StringView>& value, const Parser::Context&) {
-                        customCalled = true;
-                        zValue = value.get();
+	const char* appDesc = "something-awesome";
+	auto const result = Parser{appDesc}
+			.options({
+				{{"x", "xxx"}, "Something", &xValue},
+				{{"z", "zve"}, "Custom arg", Parser::ArgumentValue::Required,
+							   [&customCalled, &zValue](const Optional<StringView>& value, const Parser::Context&) {
+								   customCalled = true;
+								   zValue = value.get();
 
-                        return none;
-                    }}
-                })
-            .parse(countArgc(argv), argv);
+								   return none;
+							   }}
+			})
+			.parse(countArgc(argv), argv);
 
 
     EXPECT_TRUE(!result);
@@ -452,19 +487,20 @@ TEST_F(TestCommandlineParser, testCustomNoValueExpected) {
     int xValue = 0;
 
     const char* argv[] = {"prog", "--xxx", "756", "-z", nullptr};
-    const char* appDesc = "Something awesome";
-    Parser(appDesc, {
-                            {{"x", "xxx"}, "Something", &xValue},
-                            {{"z", "zve"}, "Custom arg", Parser::ArgumentValue::NotRequired,
-                            [&customCalled](const Optional<StringView>&, const Parser::Context&) {
-                                customCalled = true;
+	const char* appDesc = "something-awesome";
+	Parser{appDesc}
+		.options({
+				{{"x", "xxx"}, "Something", &xValue},
+				{{"z", "zve"}, "Custom arg", Parser::ArgumentValue::NotRequired,
+			 [&customCalled](const Optional<StringView>&, const Parser::Context&) {
+				customCalled = true;
 
-                                return none;
-                            } }
-                        })
-            .parse(countArgc(argv), argv)
-            .then([&parsedSuccessully](Parser::ParseResult&&) { parsedSuccessully = true; })
-            .orElse([&parsedSuccessully](Error) { parsedSuccessully = false; });
+				return none;
+			} }
+			})
+		.parse(countArgc(argv), argv)
+		.then([&parsedSuccessully](Parser::ParseResult&&) { parsedSuccessully = true; })
+		.orElse([&parsedSuccessully](Error) { parsedSuccessully = false; });
 
 
     EXPECT_TRUE(parsedSuccessully);
@@ -480,20 +516,21 @@ TEST_F(TestCommandlineParser, testCustomNoValueExpectedButGiven) {
     StringView argStr;
 
     const char* argv[] = {"prog", "--xxx", "756", "--zve", "Val", nullptr};
-    Parser("Something awesome", {
-                            {{"x", "xxx"}, "Something", &xValue},
-                            {{"z", "zve"}, "Custom arg", Parser::ArgumentValue::NotRequired,
-                            [&customCalled, &zVal](const Optional<StringView>& val, const Parser::Context&) {
-                                customCalled = true;
-                                zVal = val.isSome();
+	Parser{"something-awesome"}
+		.options({
+				{{"x", "xxx"}, "Something", &xValue},
+				{{"z", "zve"}, "Custom arg", Parser::ArgumentValue::NotRequired,
+						   [&customCalled, &zVal](const Optional<StringView>& val, const Parser::Context&) {
+							   customCalled = true;
+							   zVal = val.isSome();
 
-                                return none;
-                            } }
-                        })
-            .arguments({{"arg", "arg sink", &argStr}})
-            .parse(countArgc(argv), argv)
-            .then([&parsedSuccessully](Parser::ParseResult&&) { parsedSuccessully = true; })
-            .orElse([&parsedSuccessully](Error) { parsedSuccessully = false; });
+							   return none;
+						   } }
+			})
+		.arguments({{"arg", "arg sink", &argStr}})
+		.parse(countArgc(argv), argv)
+		.then([&parsedSuccessully](Parser::ParseResult&&) { parsedSuccessully = true; })
+		.orElse([&parsedSuccessully](Error) { parsedSuccessully = false; });
 
 
     EXPECT_TRUE(parsedSuccessully);
@@ -511,18 +548,18 @@ TEST_F(TestCommandlineParser, testInlineValues) {
     StringView sValue;
 
     const char* argv[] = {"prog", "--bool=1", "-V=321", "--string=blah!", nullptr};
-    Parser("Something awesome", {
-                            {{"b", "bool"}, "BooleanValue", &xValue},
-                            {{"V", "vvv"}, "IntValue", &vValue},
-                            {{"s", "string"}, "String value", &sValue}
-                        })
-            .parse(countArgc(argv), argv)
-            .then([&parsedSuccessully](Parser::ParseResult&&) {parsedSuccessully = true; })
-            .orElse([&parsedSuccessully](Error&& e) {
-                    parsedSuccessully = false;
-
-                    FAIL() << e;
-                });
+	Parser{"something-awesome"}
+		.options({
+				{{"b", "bool"}, "BooleanValue", &xValue},
+				{{"V", "vvv"}, "IntValue", &vValue},
+				{{"s", "string"}, "String value", &sValue}
+			})
+		.parse(countArgc(argv), argv)
+		.then([&parsedSuccessully](Parser::ParseResult&&) {parsedSuccessully = true; })
+		.orElse([&parsedSuccessully](Error&& e) {
+				parsedSuccessully = false;
+				FAIL() << e;
+		});
 
     EXPECT_TRUE(parsedSuccessully);
     EXPECT_EQ(true, xValue);
@@ -535,11 +572,12 @@ TEST_F(TestCommandlineParser, testInlineValuesTypeMismatch) {
     StringView sValue;
 
     const char* argv[] = {"prog", "--intValue=Hello", nullptr};
-    auto const result = Parser("Something awesome", {
-                            {{"intValue"}, "Int Value", &vValue},
-                            {{"s", "string"}, "String value", &sValue}
-                        })
-            .parse(countArgc(argv), argv);
+	auto const result = Parser{"something-awesome"}
+			.options({
+				{{"intValue"}, "Int Value", &vValue},
+				{{"s", "string"}, "String value", &sValue}
+			})
+			.parse(countArgc(argv), argv);
 
     EXPECT_TRUE(result.isError());
 }
@@ -556,10 +594,11 @@ TEST_F(TestCommandlineParser, testRepeatingOptions_Int) {
                             "--intValue", "918",
                             nullptr};
 
-    Parser("Something awesome", {
-                            {{"i", "intValue"}, "Int Value", &vValue},
-                            {{"v"}, "Useless value", &unusedValue}
-                        })
+	Parser{"something-awesome"}
+			.options({
+				{{"i", "intValue"}, "Int Value", &vValue},
+				{{"v"}, "Useless value", &unusedValue}
+			})
             .parse(countArgc(argv), argv)
             .then([&parsedSuccessully](Parser::ParseResult&&) {parsedSuccessully = true; })
             .orElse([&parsedSuccessully](Error&& e) {
@@ -584,10 +623,9 @@ TEST_F(TestCommandlineParser, testRepeatingOptionsCustomHandler) {
                             "--intValue", "918",
                             nullptr};
 
-    Parser("Something awesome")
-            .options({
-                        {{"i", "intValue"}, "Value",
-                        Parser::ArgumentValue::Required,
+	Parser("something-awesome")
+			.options({
+				{{"i", "intValue"}, "Value", Parser::ArgumentValue::Required,
                         [&vValue](const Optional<StringView>& value, const Parser::Context&) -> Optional<Error>{
                             auto res = tryParse<int>(value.get());
                             if (res) {
@@ -596,9 +634,9 @@ TEST_F(TestCommandlineParser, testRepeatingOptionsCustomHandler) {
                             } else {
                                 return Optional<Error>(res.moveError());
                             }
-                        }},
-                        {{"v"}, "Useless value", &unusedValue}
-                    })
+						}},
+				{{"v"}, "Useless value", &unusedValue}
+			})
             .parse(countArgc(argv), argv)
             .then([&parsedSuccessully](Parser::ParseResult&&) {parsedSuccessully = true; })
             .orElse([&parsedSuccessully](Error&& e) {
@@ -622,11 +660,12 @@ TEST_F(TestCommandlineParser, testRepeatingOptionsWithDifferentType) {
                             "--intValue", "918",
                             nullptr};
 
-    auto const result = Parser("Something awesome", {
-                            {{"i", "intValue"}, "Int Value", &vValue},
-                            {{"v"}, "Useless value", &unusedValue}
-                        })
-            .parse(countArgc(argv), argv);
+	auto const result = Parser{"something-awesome"}
+			.options({
+				{{"i", "intValue"}, "Int Value", &vValue},
+				{{"v"}, "Useless value", &unusedValue}
+			})
+			.parse(countArgc(argv), argv);
 
     EXPECT_TRUE(result.isError());
 }
@@ -637,9 +676,10 @@ TEST_F(TestCommandlineParser, testMandatoryArgument) {
     int mandatoryArg = 0;
 
     const char* argv[] = {"prog", "-x", "756", "98765", nullptr};
-    Parser("Something awesome", {
-                            {{"x", "xxx"}, "Something", &xValue}
-            })
+	Parser{"something-awesome"}
+			.options({
+				{{"x", "xxx"}, "Something", &xValue}
+			})
             .arguments({
                 {"manarg", "Mandatory argument", &mandatoryArg}
             })
@@ -658,7 +698,7 @@ TEST_F(TestCommandlineParser, testMandatoryArgumentOnly) {
     StringView mandatoryArg;
 
     const char* argv[] = {"prog", "awesome-value", nullptr};
-    Parser("Something awesome")
+	Parser("something-awesome")
             .arguments({
                 {"manarg", "Mandatory argument", &mandatoryArg}
             })
@@ -677,15 +717,16 @@ TEST_F(TestCommandlineParser, testMandatoryArgumentWithoutGivenFlags) {
     StringView mandatoryArg;
 
     const char* argv[] = {"prog", "awesome-value", nullptr};
-    Parser("Something awesome", {
-                            {{"x", "xxx"}, "Something", &xValue}
-                        })
-            .arguments({
-                            {"manarg", "Mandatory argument", &mandatoryArg}
-                })
-            .parse(countArgc(argv), argv)
-            .then([&parsedSuccessully](Parser::ParseResult&&) { parsedSuccessully = true; })
-            .orElse([&parsedSuccessully](Error) { parsedSuccessully = false; });
+	Parser{"something-awesome"}
+		.options({
+				{{"x", "xxx"}, "Something", &xValue}
+			})
+		.arguments({
+			{"manarg", "Mandatory argument", &mandatoryArg}
+		})
+		.parse(countArgc(argv), argv)
+		.then([&parsedSuccessully](Parser::ParseResult&&) { parsedSuccessully = true; })
+		.orElse([&parsedSuccessully](Error) { parsedSuccessully = false; });
 
 
     EXPECT_TRUE(parsedSuccessully);
@@ -699,15 +740,16 @@ TEST_F(TestCommandlineParser, testMandatoryArgumentMissing) {
     int mandatoryArg = 0;
 
     const char* argv[] = {"prog", "-x", "756", nullptr};
-    Parser("Something awesome", {
-                {{"x", "xxx"}, "Something", &xValue}
-            })
-            .arguments({
-                {"manarg", "Mandatory argument", &mandatoryArg}
-            })
-            .parse(countArgc(argv), argv)
-            .then([&parsedSuccessully](Parser::ParseResult&&) { parsedSuccessully = true; })
-            .orElse([&parsedSuccessully](Error) { parsedSuccessully = false; });
+	Parser{"something-awesome"}
+		.options({
+				{{"x", "xxx"}, "Something", &xValue}
+			})
+		.arguments({
+			{"manarg", "Mandatory argument", &mandatoryArg}
+		})
+		.parse(countArgc(argv), argv)
+		.then([&parsedSuccessully](Parser::ParseResult&&) { parsedSuccessully = true; })
+		.orElse([&parsedSuccessully](Error) { parsedSuccessully = false; });
 
     EXPECT_TRUE(!parsedSuccessully);
     EXPECT_EQ(0, mandatoryArg);
@@ -720,7 +762,7 @@ TEST_F(TestCommandlineParser, testMandatoryArgumentNotEnough) {
     int mandatoryArgInt2 = 0;
 
     const char* argv[] = {"prog", "do", "321", nullptr};
-    EXPECT_TRUE(Parser("Something awesome")
+	EXPECT_TRUE(Parser("something-awesome")
             .arguments({
                 {"manarg1", "Mandatory argument", &mandatoryArgStr},
                 {"manarg2", "Mandatory argument", &mandatoryArgInt},
@@ -735,7 +777,7 @@ TEST_F(TestCommandlineParser, testMandatoryArgumentTooMany) {
     int mandatoryArgInt = 0;
 
     const char* argv[] = {"prog", "some", "756", "other", nullptr};
-    EXPECT_TRUE(Parser("Something awesome")
+	EXPECT_TRUE(Parser("something-awesome")
             .arguments({
                 {"manarg1", "Mandatory argument", &mandatoryArgStr},
                 {"manarg2", "Mandatory argument", &mandatoryArgInt}
@@ -750,7 +792,7 @@ TEST_F(TestCommandlineParser, testTrailingArgumentsWithRegular) {
     StringView lastTrailingArg;
 
     const char* argv[] = {"prog", "some", "756", "other", nullptr};
-    auto const result = Parser("Something awesome")
+	auto const result = Parser("something-awesome")
             .arguments({
                 {"manarg1", "Mandatory argument", &mandatoryArgStr},
                 {"*", "Input",
@@ -774,7 +816,7 @@ TEST_F(TestCommandlineParser, testTrailingArguments) {
     int nbTimesInvoked = 0;
 
     const char* argv[] = {"prog", "some", "756", "other", nullptr};
-    auto const result = Parser("Something awesome")
+	auto const result = Parser("something-awesome")
             .arguments({
                 {"*", "Input",
                  [&nbTimesInvoked](StringView, const Parser::Context&) -> Optional<Error> {
@@ -792,10 +834,9 @@ TEST_F(TestCommandlineParser, testTrailingNoArguments) {
     int nbTimesInvoked = 0;
 
     const char* argv[] = {"prog", nullptr};
-    auto const result = Parser("Something awesome")
+	auto const result = Parser("something-awesome")
             .arguments({
-                {"*", "Input", [&nbTimesInvoked](StringView, const Parser::Context&) -> Optional<Error>
-                {
+				{"*", "Input", [&nbTimesInvoked](StringView, const Parser::Context&) -> Optional<Error> {
                     nbTimesInvoked += 1;
                     return none;
                 }}
@@ -813,7 +854,7 @@ TEST_F(TestCommandlineParser, testTrailingNoArgumentsLeft) {
     StringView mandatoryArgStr2;
 
     const char* argv[] = {"prog", "man1", "man2", nullptr};
-    auto const result = Parser("Something awesome")
+	auto const result = Parser("something-awesome")
             .arguments({
                 {"manarg1", "Mandatory argument", &mandatoryArgStr1},
                 {"manarg2", "Mandatory argument", &mandatoryArgStr2},
@@ -837,10 +878,10 @@ TEST_F(TestCommandlineParser, testTrailingArgumentsWithOptions) {
     StringView lastTrailingArg;
 
     const char* argv[] = {"prog", "--opt", "756", "maybe_not", nullptr};
-    auto const result = Parser("Something awesome")
-            .options({
-                {{"opt"}, "Option", &optValue}
-            })
+	auto const result = Parser("something-awesome")
+			.options({
+				{{"opt"}, "Option", &optValue}
+			})
             .arguments({
                 {"*", "Input",
                 [&nbTimesInvoked, &lastTrailingArg](StringView v, const Parser::Context&) -> Optional<Error>
@@ -859,53 +900,43 @@ TEST_F(TestCommandlineParser, testTrailingArgumentsWithOptions) {
     EXPECT_EQ(StringView("maybe_not"), lastTrailingArg);
 }
 
+
 TEST_F(TestCommandlineParser, testCommandGivenButNotExpected) {
-    bool commandExecuted = false;
     bool givenOpt = false;
 
     const char* argv[] = {"prog", "command", nullptr};
-    auto const result = Parser("Something awesome", {
-                            {{"b", "bsome"}, "Some option", &givenOpt}
-                        })
+	auto const result = Parser{"something-awesome"}
+			.options({
+				{{"b", "bsome"}, "Some option", &givenOpt}
+			})
             .parse(countArgc(argv), argv);
 
     EXPECT_TRUE(result.isError());
-    EXPECT_TRUE(!commandExecuted);
 }
 
 TEST_F(TestCommandlineParser, testMandatoryCommandNotGiven) {
-    bool commandExecuted = false;
+	auto mockCommand = MockCommand{};
 
     const char* argv[] = {"prog", nullptr};
-    auto const result = Parser("Something awesome")
-            .commands({
-                {"doThings", {"Mandatory command",
-                            [&commandExecuted]() -> Result<void, Error> {
-                                commandExecuted = true;
-
-                                return Ok();
-                            }
-                }}
-            })
+	auto const result = Parser("something-awesome")
+			.commands({
+				{"doThings", {"Mandatory command", std::ref(mockCommand)}}
+			})
             .parse(countArgc(argv), argv);
 
-    EXPECT_TRUE(!commandExecuted);
+	EXPECT_TRUE(!mockCommand.wasCalled);
     EXPECT_TRUE(result.isError());
 }
 
 TEST_F(TestCommandlineParser, testMandatoryCommandWithNoArgumentsSuccess) {
-    bool commandExecuted = false;
+	auto mockCommand = MockCommand{};
 
     const char* argv[] = {"prog", "doIt", nullptr};
-    auto const result = Parser("Something awesome")
-            .commands({
-                            {"doIt", {"Pass the test",
-                            [&commandExecuted]() -> Result<void, Error> {
-                                commandExecuted = true;
-                                return Ok();
-                            }}}
-                        })
-            .parse(countArgc(argv), argv);
+	auto const result = Parser{"something-awesome"}
+			.commands({
+				{"doIt", {"Pass the test", std::ref(mockCommand)}}
+			})
+			.parse(countArgc(argv), argv);
 
     if (!result) {
         FAIL() << result.getError();
@@ -913,95 +944,74 @@ TEST_F(TestCommandlineParser, testMandatoryCommandWithNoArgumentsSuccess) {
         EXPECT_TRUE(result.unwrap()().isOk());
     }
 
-    EXPECT_TRUE(commandExecuted);
+	EXPECT_TRUE(mockCommand.wasCalled);
 }
 
 TEST_F(TestCommandlineParser, testInvalidCommand) {
-    bool commandExecuted = false;
+	auto mockCommand = MockCommand{};
 
     const char* argv[] = {"prog", "somethingElse", nullptr};
-    EXPECT_TRUE(Parser("Something awesome")
-            .commands({
-                            {"doIt", {"Pass the test",
-                            [&commandExecuted]() -> Result<void, Error> {
-                                commandExecuted = true;
-                                return Ok();
-                            }}}
-                        })
-            .parse(countArgc(argv), argv)
-            .isError());
+	EXPECT_TRUE(Parser("something-awesome")
+				.commands({
+				{"doIt", {"Pass the test", std::ref(mockCommand)}}
+			})
+				.parse(countArgc(argv), argv)
+				.isError());
 
-    EXPECT_TRUE(!commandExecuted);
+	EXPECT_TRUE(!mockCommand.wasCalled);
 }
 
 TEST_F(TestCommandlineParser, testInvalidArgumentsForCommand) {
-    bool commandExecuted = false;
+	auto mockCommand = MockCommand{};
 
+	struct CmdCntx { bool all; } cmdCntx;
 
-    struct CmdCntx {
-        bool all;
-    } cmdCntx;
+	Parser::Option const doItOptions[] = {
+		{{"a", "all"}, "Do something everywhere", &cmdCntx.all}
+	};
 
     const char* argv[] = {"prog", "doIt", "b", "blah!", nullptr};
-    EXPECT_TRUE(Parser("Something awesome")
-            .commands({
-                            {"doIt", {"Pass the test",
-                            [&commandExecuted]() -> Result<void, Error> {
-                                commandExecuted = true;
-                                return Ok();
-                            }, {
-                                {{"a", "all"}, "Do something everywhere", &cmdCntx.all}
-                            }}}
-                        })
-            .parse(countArgc(argv), argv)
-            .isError());
+	EXPECT_TRUE(Parser("something-awesome")
+				.commands({
+					{"doIt", {"Pass the test", std::ref(mockCommand), doItOptions}}
+				})
+				.parse(countArgc(argv), argv)
+				.isError());
 
-    EXPECT_TRUE(!commandExecuted);
+	EXPECT_TRUE(!mockCommand.wasCalled);
 }
 
 TEST_F(TestCommandlineParser, testUnexpectedArgumentsForCommand) {
-    bool commandExecuted = false;
+	auto mockCommand = MockCommand{};
 
     struct CmdCntx {
         bool all;
     } cmdCntx;
 
+	Parser::Option const doItOptions[] = {
+		{{"a", "all"}, "Do something everywhere", &cmdCntx.all}
+	};
+
     const char* argv[] = {"prog", "doIt", "-a", "-b", "blah!", nullptr};
-    EXPECT_TRUE(Parser("Something awesome")
-            .commands({
-                            {"doIt", {"Pass the test",
-                            [&commandExecuted]() -> Result<void, Error> {
-                                commandExecuted = true;
+	EXPECT_TRUE(Parser("something-awesome")
+				.commands({
+					{"doIt", {"Pass the test", std::ref(mockCommand), doItOptions}}
+				})
+				.parse(countArgc(argv), argv)
+				.isError());
 
-                                return Ok();
-                            }, {
-                                {{"a", "all"}, "Do something everywhere", &cmdCntx.all}
-                            }}}
-                        })
-            .parse(countArgc(argv), argv)
-            .isError());
-
-    EXPECT_TRUE(!commandExecuted);
+	EXPECT_TRUE(!mockCommand.wasCalled);
 }
 
 TEST_F(TestCommandlineParser, multipleCommandSelection) {
-    bool commandExecuted[] = {false, false};
+	MockCommand executed[2];
 
     const char* argv[] = {"prog", "comm-1", nullptr};
-    auto parseResult = Parser("Something awesome")
-            .commands({
-                {"comm-1", {"Run 1st command",
-                [&]() -> Result<void, Error> {
-                    commandExecuted[0] = true;
-                    return Ok();
-                }}},
-
-                {"comm-2", {"Run 2nd command",
-                [&]() -> Result<void, Error> {
-                    commandExecuted[1] = true;
-                    return Ok();
-                }}}
-            })
+	auto parseResult = Parser("something-awesome")
+			.commands({
+				{"comm-1", {"Run 1st command", std::ref(executed[0])}},
+				{"comm-2", {"Run 2nd command", std::ref(executed[1])}}
+			})
             .parse(countArgc(argv), argv);
 
     if (!parseResult) {
@@ -1010,54 +1020,42 @@ TEST_F(TestCommandlineParser, multipleCommandSelection) {
         EXPECT_TRUE(parseResult.unwrap()().isOk());
     }
 
-    EXPECT_TRUE(commandExecuted[0]);
-    EXPECT_TRUE(!commandExecuted[1]);
+	EXPECT_TRUE(executed[0].wasCalled);
+	EXPECT_TRUE(!executed[1].wasCalled);
 }
 
 TEST_F(TestCommandlineParser, multipleCommandWithSimilarOptions) {
-    bool commandExecuted[] = {false, false, false};
+	MockCommand executed[3];
 
     struct Cmd2Options {
-        int commonFlag;
-        int value;
+        int commonFlag{};
+        int value{};
         float32 otherValue;
     } cmd2Options;
 
     struct Cmd1Options {
-        int commonFlag;
+        int commonFlag{};
         StringView value;
     } cmd1Options;
 
 
+	Parser::Option const comm1Options[] = {
+		{{"c", "commonOption"}, "Common option", &cmd1Options.commonFlag},
+		{{"o", "uniqueOption"}, "Some unique option", &cmd1Options.value},
+	};
+	Parser::Option const comm2Options[] = {
+		{{"c", "commonOption"}, "Common option", &cmd2Options.commonFlag},
+		{{"o", "uniqueOption"}, "Some unique option", &cmd2Options.value},
+		{{"o", "uniqueOption"}, "Some unique option", &cmd2Options.otherValue}
+	};
+
     const char* argv[] = {"prog", "comm-2", "--commonOption", "321", nullptr};
-    auto const result = Parser("Something awesome")
-            .commands({
-                            {"comm-1", {"Run 1st command",
-                            [&]() -> Result<void, Error> {
-                                commandExecuted[0] = true;
-                                return Ok();
-                            }, {
-                                {{"c", "commonOption"}, "Common option", &cmd1Options.commonFlag},
-                                {{"o", "uniqueOption"}, "Some unique option", &cmd1Options.value},
-                            }}},
-
-                            {"comm-2", {"Run 2nd command",
-                            [&]() -> Result<void, Error> {
-                                commandExecuted[1] = true;
-                                return Ok();
-                            }, {
-                                {{"c", "commonOption"}, "Common option", &cmd2Options.commonFlag},
-                                {{"o", "uniqueOption"}, "Some unique option", &cmd2Options.value},
-                                {{"o", "uniqueOption"}, "Some unique option", &cmd2Options.otherValue}
-                            }}},
-
-                            {"comm-3", {"Run 3rd command",
-                            [&]() -> Result<void, Error> {
-                                commandExecuted[2] = true;
-
-                                return Ok();
-                            }}}
-                        })
+	auto const result = Parser{"something-awesome"}
+			.commands({
+				{"comm-1", {"Run 1st command", std::ref(executed[0]), comm1Options}},
+				{"comm-2", {"Run 2nd command", std::ref(executed[1]), comm2Options}},
+				{"comm-3", {"Run 3rd command", std::ref(executed[2])}}
+			})
             .parse(countArgc(argv), argv);
 
     if (!result) {
@@ -1066,31 +1064,23 @@ TEST_F(TestCommandlineParser, multipleCommandWithSimilarOptions) {
         EXPECT_TRUE(result.unwrap()().isOk());
     }
 
-    EXPECT_TRUE(!commandExecuted[0]);
-    EXPECT_TRUE(commandExecuted[1]);
+	EXPECT_TRUE(!executed[0].wasCalled);
+	EXPECT_TRUE(executed[1].wasCalled);
     EXPECT_EQ(321, cmd2Options.commonFlag);
-    EXPECT_TRUE(!commandExecuted[2]);
+	EXPECT_TRUE(!executed[2].wasCalled);
 }
 
 TEST_F(TestCommandlineParser, commandExecutionFails) {
-    bool commandExecuted[] = {false, false};
+	MockCommand executed[2];
 
     const char* argv[] = {"prog", "comm-f", nullptr};
-    auto const result = Parser("Something awesome")
-            .commands({
-                        {"comm-s", {"Run 1st command",
-                            [&]() -> Result<void, Error> {
-                                commandExecuted[0] = true;
-                                return Ok();
-                            }}},
-
-                        {"comm-f", {"Run 2nd command",
-                            [&]() -> Result<void, Error> {
-                                commandExecuted[1] = true;
-
-								return Error{kSystemCatergory, 0, "commandExecutionFails"};
-                            }}}
-                        })
+	auto const result = Parser{"something-awesome"}
+			.commands({
+				{"comm-s", {"Run 1st command", std::ref(executed[0])}},
+				{"comm-f", {"Run 2nd command", [&]() -> Result<void, Error> { executed[1].wasCalled = true;
+															return Error{SystemCategory, 0, "commandExecutionFails"};
+							}}}
+			})
             .parse(countArgc(argv), argv);
 
     if (!result) {
@@ -1099,20 +1089,19 @@ TEST_F(TestCommandlineParser, commandExecutionFails) {
         EXPECT_TRUE(result.unwrap()().isError());
     }
 
-    EXPECT_TRUE(!commandExecuted[0]);
-    EXPECT_TRUE(commandExecuted[1]);
+	EXPECT_TRUE(!executed[0].wasCalled);
+	EXPECT_TRUE(executed[1].wasCalled);
 }
 
 TEST_F(TestCommandlineParser, multipleCommandWithOptionsAndArguments) {
-    bool commandExecuted[] = {false, false, false};
-
+	MockCommand executed[3];
 
     bool verbose = false;
     int globalInt = 0;
 
     struct Cmd2Options {
-        int commonFlag;
-        int value;
+        int commonFlag{};
+        int value{};
         float32 otherValue;
 
         StringView arg1;
@@ -1120,48 +1109,36 @@ TEST_F(TestCommandlineParser, multipleCommandWithOptionsAndArguments) {
     } cmd2Options;
 
     struct Cmd1Options {
-        int commonFlag;
+        int commonFlag{};
         StringView value;
     } cmd1Options;
 
 
+	Parser::Option const comm1Options[] = {
+		{{"c", "commonOption"}, "Common option", &cmd1Options.commonFlag},
+		{{"o", "uniqueOption"}, "Some unique option", &cmd1Options.value},
+	};
+	Parser::Argument const comm2Arguments[] = {
+		{"arg1", "Arg value1", &cmd2Options.arg1},
+		{"arg2", "Arg value2", &cmd2Options.arg2}
+	};
+	Parser::Option const comm2Options[] = {
+		{{"c", "commonOption"}, "Common option", &cmd2Options.commonFlag},
+		{{"o", "uniqueOption"}, "Some unique option", &cmd2Options.value}
+	};
+
     const char* argv[] = {"prog", "-v", "--intValue", "42", "comm-2", "-o", "11", "ArgValue1", "arg2", nullptr};
-    auto const result = Parser("Something awesome")
-            .options({
-                            {{"v", "verbose"}, "Verbose output", &verbose},
-                            {{"i", "intValue"}, "Global int", &globalInt}
-                        })
-            .commands({
-                            {"comm-1", {"Run 1st command",
-                            [&]() -> Result<void, Error> {
-                                commandExecuted[0] = true;
-                                return Ok();
-                            }, {
-                                {{"c", "commonOption"}, "Common option", &cmd1Options.commonFlag},
-                                {{"o", "uniqueOption"}, "Some unique option", &cmd1Options.value},
-                            }}},
-
-                            {"comm-2", {"Run 2nd command", {
-                                {"arg1", "Arg value1", &cmd2Options.arg1},
-                                {"arg2", "Arg value2", &cmd2Options.arg2}
-                            },
-                            [&]() -> Result<void, Error> {
-                                commandExecuted[1] = true;
-                                return Ok();
-                            }, {
-                                {{"c", "commonOption"}, "Common option", &cmd2Options.commonFlag},
-                                {{"o", "uniqueOption"}, "Some unique option", &cmd2Options.value}
-                            }
-                            }},
-
-                            {"comm-3", {"Run 3rd command",
-                            [&]() -> Result<void, Error> {
-                                commandExecuted[2] = true;
-
-                                return Ok();
-                            }}}
-                        })
-            .parse(countArgc(argv), argv);
+	auto const result = Parser{"something-awesome"}
+			.options({
+				{{"v", "verbose"}, "Verbose output", &verbose},
+				{{"i", "intValue"}, "Global int", &globalInt}
+			})
+			.commands({
+				{"comm-1", {"Run 1st command", std::ref(executed[0]), comm1Options}},
+				{"comm-2", {"Run 2nd command", comm2Arguments, std::ref(executed[1]), comm2Options}},
+				{"comm-3", {"Run 3rd command", std::ref(executed[2])}}
+			})
+			.parse(countArgc(argv), argv);
 
     if (!result) {
         FAIL() << result.getError();
@@ -1169,9 +1146,9 @@ TEST_F(TestCommandlineParser, multipleCommandWithOptionsAndArguments) {
         EXPECT_TRUE(result.unwrap()().isOk());
     }
 
-    EXPECT_TRUE(!commandExecuted[0]);
-    EXPECT_TRUE(commandExecuted[1]);
-    EXPECT_TRUE(!commandExecuted[2]);
+	EXPECT_TRUE(!executed[0].wasCalled);
+	EXPECT_TRUE(executed[1].wasCalled);
+	EXPECT_TRUE(!executed[2].wasCalled);
 
 
     EXPECT_EQ(true, verbose);
@@ -1180,4 +1157,128 @@ TEST_F(TestCommandlineParser, multipleCommandWithOptionsAndArguments) {
     EXPECT_EQ(11, cmd2Options.value);
     EXPECT_EQ(StringView("ArgValue1"), cmd2Options.arg1);
     EXPECT_EQ(StringView("arg2"), cmd2Options.arg2);
+}
+
+
+
+
+TEST_F(TestCommandlineParser, multipleCommandWithOptionsAndArguments_arraySyntax) {
+	MockCommand executed[3];
+
+	bool verbose = false;
+	int globalInt = 0;
+
+	struct Cmd2Options {
+		int commonFlag{};
+		int value{};
+		float32 otherValue;
+
+		StringView arg1;
+		StringView arg2;
+	} cmd2Options;
+
+	struct Cmd1Options {
+		int commonFlag{};
+		StringView value;
+	} cmd1Options;
+
+
+	Parser::Option generalOptions[] = {
+		{{"v", "verbose"},  "Verbose output", &verbose},
+		{{"i", "intValue"}, "Global int",	 &globalInt}
+	};
+
+	Parser::Option const comm1Options[] = {
+		{{"c", "commonOption"}, "Common option", &cmd1Options.commonFlag},
+		{{"o", "uniqueOption"}, "Some unique option", &cmd1Options.value},
+	};
+	Parser::Argument const comm2Arguments[] = {
+		{"arg1", "Arg value1", &cmd2Options.arg1},
+		{"arg2", "Arg value2", &cmd2Options.arg2}
+	};
+	Parser::Option const comm2Options[] = {
+		{{"c", "commonOption"}, "Common option", &cmd2Options.commonFlag},
+		{{"o", "uniqueOption"}, "Some unique option", &cmd2Options.value}
+	};
+
+	Parser::CommandEntry const commands[] = {
+		{"comm-1", {"Run 1st command", std::ref(executed[0]), comm1Options}},
+		{"comm-2", {"Run 2nd command", comm2Arguments, std::ref(executed[1]), comm2Options}},
+		{"comm-3", {"Run 3rd command", std::ref(executed[2])}}
+	};
+
+	const char* argv[] = {"prog", "-v", "--intValue", "42", "comm-2", "-o", "11", "ArgValue1", "arg2", nullptr};
+	auto const result = Parser{"something-awesome"}
+			.options(generalOptions)
+			.commands(commands)
+			.parse(countArgc(argv), argv);
+
+	if (!result) {
+		FAIL() << result.getError();
+	} else {
+		EXPECT_TRUE(result.unwrap()().isOk());
+	}
+
+	EXPECT_TRUE(!executed[0].wasCalled);
+	EXPECT_TRUE(executed[1].wasCalled);
+	EXPECT_TRUE(!executed[2].wasCalled);
+
+
+	EXPECT_EQ(true, verbose);
+	EXPECT_EQ(42, globalInt);
+
+	EXPECT_EQ(11, cmd2Options.value);
+	EXPECT_EQ(StringView("ArgValue1"), cmd2Options.arg1);
+	EXPECT_EQ(StringView("arg2"), cmd2Options.arg2);
+}
+
+
+TEST_F(TestCommandlineParser, flagDoesNotTakeTheNextArgument) {
+	bool force = false;
+	auto target = StringView{};
+
+	const char* argv[] = {"prog", "--force", "everything", nullptr};
+	auto const result = Parser{"something-awesome"}
+			.options({
+				{{"f", "force"}, "Force it", &force}
+			})
+			.arguments({
+				{"target", "Target", &target}
+			})
+			.parse(countArgc(argv), argv);
+
+	ASSERT_TRUE(result.isOk());
+	EXPECT_TRUE(force);
+	EXPECT_EQ(StringView{"everything"}, target);
+}
+
+TEST_F(TestCommandlineParser, flagTakesAnAttachedValue) {
+	bool force = true;
+
+	const char* argv[] = {"prog", "--force=no", nullptr};
+	auto const result = Parser{"something-awesome"}
+			.options({
+				{{"f", "force"}, "Force it", &force}
+			})
+			.parse(countArgc(argv), argv);
+
+	ASSERT_TRUE(result.isOk());
+	EXPECT_FALSE(force);
+}
+
+TEST_F(TestCommandlineParser, valueWithTrailingCharactersIsAnError) {
+	int32 value = 0;
+	float32 ratio = 0;
+
+	const char* intArgv[] = {"prog", "--value", "12abc", nullptr};
+	EXPECT_TRUE(Parser{"something-awesome"}
+				.options({{{"value"}, "Value", &value}})
+				.parse(countArgc(intArgv), intArgv)
+				.isError());
+
+	const char* floatArgv[] = {"prog", "--ratio", "1.5x", nullptr};
+	EXPECT_TRUE(Parser{"something-awesome"}
+				.options({{{"ratio"}, "Ratio", &ratio}})
+				.parse(countArgc(floatArgv), floatArgv)
+				.isError());
 }
