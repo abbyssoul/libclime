@@ -32,7 +32,7 @@ static constexpr StringLiteral      kAppName = "cli_multi";
 static const Version                kAppVersion = Version(0, 0, 1, "dev");
 
 
-static uint intValue = 3;
+static uint32 intValue = 3;
 static float32 floatValue = 0.0f;
 static StringView userName{"world"};
 
@@ -44,7 +44,7 @@ Result<void, Error> sayHi() {
 }
 
 Result<void, Error> list() {
-    for (uint i = 0; i < intValue; ++i) {
+    for (uint32 i = 0; i < intValue; ++i) {
 		std::cout << " - " << i << '\n';
     }
 

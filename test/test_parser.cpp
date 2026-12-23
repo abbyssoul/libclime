@@ -46,7 +46,7 @@ struct MockCommand {
 		return Ok();
 	}
 
-	uint	nCalls{0};
+	uint32	nCalls{0};
 	bool	wasCalled{false};
 };
 

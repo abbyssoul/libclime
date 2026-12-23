@@ -21,10 +21,6 @@ using namespace Solace;
 using namespace clime;
 
 
-/// Atom for Parser error category
-const AtomValue clime::kParserErrorCatergory = atom("clime");
-
-
 namespace /*anonimous*/ {
 
 struct ParserErrorDomain final : public ErrorDomain {
