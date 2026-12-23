@@ -110,6 +110,7 @@ class LibclimeConan(ConanFile):
         tc.variables["CLIME_VERSION"] = str(self.version)
         tc.cache_variables["PKG_CONFIG"] = False
         tc.cache_variables["CLIME_BUILD_TESTS"] = self._with_tests
+        tc.variables["CLIME_BUILD_TESTS"] = self._with_tests
         tc.cache_variables["CLIME_BUILD_EXAMPLES"] = self._with_tests
         tc.generate()
 
