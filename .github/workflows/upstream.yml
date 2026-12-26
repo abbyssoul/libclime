@@ -20,5 +20,5 @@ jobs:
       # Fresh clones start on each repository's default branch.
       - run: DEPS_REF=HEAD bash ci/export-deps.sh
       - run: >
-          conan create . --build=missing -s compiler.cppstd=17
+          conan create . --build=missing -s compiler.cppstd=23
           -c "libsolace/*:tools.build:skip_test=True" -c "libtextparse/*:tools.build:skip_test=True"

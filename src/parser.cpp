@@ -23,6 +23,8 @@
 
 #include "errorCategory.hpp"
 
+#include <algorithm>
+
 
 
 using namespace Solace;
@@ -45,18 +47,13 @@ struct OptionToken {
 
 OptionToken
 parseOption(StringView arg, char prefix, char valueSeparator) noexcept {
-    StringView::size_type const startIndex = (arg.substring(1).startsWith(prefix)) ? 2 : 1;
-    if (startIndex >= arg.length()) {
+	StringView::size_type const startIndex = (arg.substring(1).startsWith(prefix)) ? 2 : 1;
+	if (startIndex >= arg.length()) {
 		return {StringView{}, none};
-    }
+	}
 
-    auto endIndex = startIndex;
-    while ((endIndex < arg.length()) && arg[endIndex] != valueSeparator) {
-        ++endIndex;
-    }
-
-	if (endIndex < arg.length()) {
-		return {arg.substring(startIndex, endIndex), Optional<StringView>{arg.substring(endIndex + 1)}};
+	if (auto const sep = arg.indexOf(valueSeparator, startIndex)) {
+		return {arg.substring(startIndex, *sep), Optional<StringView>{arg.substring(*sep + 1)}};
 	}
 
 	return {arg.substring(startIndex), none};
@@ -109,8 +106,7 @@ parseOptions(Parser::Context const& context, ArrayView<Parser::Option const> opt
 			return Diagnostic{i, name, makeParserError(ParserError::UnexpectedValue, "Unexpected option")};
 		}
 
-		auto const optionContext = context.withOffsetAndName(i, name);
-		auto const policy		 = match->argumentExpectations();
+		auto const policy = match->argumentExpectations();
 		if (policy == Parser::ArgumentValue::NotRequired && value) {
 			return Diagnostic{i, name, makeParserError(ParserError::UnexpectedValue, "Option takes no value")};
 		}
@@ -131,7 +127,7 @@ parseOptions(Parser::Context const& context, ArrayView<Parser::Option const> opt
 			++i;
 		}
 
-		if (auto error = match->match(value, optionContext)) {
+		if (auto error = match->match(value, context.withOffsetAndName(i, name))) {
 			return Diagnostic{i, name, error.move()};
 		}
 	}
@@ -242,13 +238,10 @@ Parser::Parser(StringView appDescription) noexcept
 
 Optional<Parser::CommandEntry>
 Parser::Command::findCommand(StringView name) const noexcept {
-	for (auto const& entry : _commands) {
-		if (entry.name == name) {
-			return Optional<CommandEntry>{entry};
-		}
-	}
-
-	return none;
+	auto const found = std::ranges::find_if(_commands, [name](CommandEntry const& entry) noexcept {
+		return entry.name == name;
+	});
+	return (found != _commands.end()) ? Optional<CommandEntry>{*found} : none;
 }
 
 

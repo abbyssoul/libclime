@@ -24,7 +24,7 @@ namespace clime {
 using Error = Solace::Error;
 
 /// Error category for parser specific errors
-inline constexpr Solace::AtomValue kParserErrorCatergory = Solace::atom("clime");
+inline constexpr Solace::AtomValue ParserErrorCategory = Solace::atom("clime");
 
 
 /// Error 'codes'

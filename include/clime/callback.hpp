@@ -23,9 +23,11 @@
 #define CLIME_CALLBACK_HPP
 
 #include <solace/assert.hpp>
-#include <solace/utils.hpp>  // fwd, ctor
+#include <solace/utils.hpp>  // fwd
 
+#include <concepts>
 #include <cstddef>  // std::max_align_t
+#include <new>  // placement new, std::launder
 #include <type_traits>
 
 
@@ -52,19 +54,21 @@ public:
 	/// Construct an empty callback. Calling it is a contract violation.
 	constexpr Callback() noexcept = default;
 
-	template <typename F,
-			  typename Fn = std::decay_t<F>,
-			  typename = std::enable_if_t<!std::is_same_v<Fn, Callback> && std::is_invocable_r_v<R, Fn const&, Args...>>>
-	Callback(F&& f) noexcept {  // NOLINT(runtime/explicit): a callable converts to a callback
+	template <typename F>
+		requires(!std::same_as<std::decay_t<F>, Callback> &&
+				 std::is_invocable_r_v<R, std::decay_t<F> const&, Args...>)
+	Callback(F&& f)  // NOLINT(runtime/explicit): a callable converts to a callback
+		noexcept(std::is_nothrow_constructible_v<std::decay_t<F>, F>) {
+		using Fn = std::decay_t<F>;
 		static_assert(sizeof(Fn) <= Capacity,
 					  "The callable is too large to store without allocation: capture by reference instead.");
 		static_assert(alignof(Fn) <= alignof(std::max_align_t), "The callable is over-aligned.");
 		static_assert(std::is_trivially_copyable_v<Fn> && std::is_trivially_destructible_v<Fn>,
 					  "The callable must be trivially copyable: capture by reference or wrap it with std::ref.");
 
-		Solace::ctor(*reinterpret_cast<Fn*>(&_storage), Solace::fwd<F>(f));
+		::new (static_cast<void*>(_storage)) Fn(Solace::fwd<F>(f));
 		_invoke = [](void const* storage, Args... args) -> R {
-			return (*static_cast<Fn const*>(storage))(Solace::fwd<Args>(args)...);
+			return (*std::launder(static_cast<Fn const*>(storage)))(Solace::fwd<Args>(args)...);
 		};
 	}
 

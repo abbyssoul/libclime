@@ -25,14 +25,20 @@
 #include "clime/parser.hpp"
 
 #include <solace/posixErrorDomain.hpp>
-#include <solace/vector.hpp>
 
+#include <concepts>
 #include <vector>  // Opt-in growing destination
 
 
 namespace clime::extras {
 
 namespace detail {
+
+template <typename R>
+concept EmplaceErrorResult = requires(R r) {
+	static_cast<bool>(r);
+	r.moveError();
+};  // NOLINT(readability/braces)
 
 /// Commit one occurrence at a time. A failed list leaves all previous occurrences intact.
 template <typename Container, typename F>
@@ -57,13 +63,13 @@ appendList(Container& dest, F& parse, Solace::StringView text) {
 		if (!item) {
 			return rollback(item.moveError());
 		}
-		if constexpr (std::is_same_v<Container, std::vector<typename Container::value_type>>) {
-			dest.emplace_back(item.moveResult());
-		} else {
+		if constexpr (EmplaceErrorResult<decltype(dest.emplace_back(item.moveResult()))>) {
 			auto added = dest.emplace_back(item.moveResult());
 			if (!added) {
 				return rollback(added.moveError());
 			}
+		} else {
+			dest.emplace_back(item.moveResult());
 		}
 		if (!comma) {
 			return none;
@@ -109,10 +115,12 @@ private:
 };
 
 
-/// A non-allocating collector. The caller supplies storage and keeps it alive through parsing.
-template <typename T, typename F>
+/// A non-allocating collector for Solace::InplaceVector, Solace::Vector, or any container with size/pop_back.
+/// The caller supplies storage and keeps it alive through parsing.
+template <typename Container, typename F>
+	requires requires(Container& c) { c.size(); c.pop_back(); }
 struct FixedMultivalueParser {
-	FixedMultivalueParser(Solace::Vector<T>& dest, F parser)
+	FixedMultivalueParser(Container& dest, F parser)
 		: _dest{dest}
 		, _parseValue{Solace::mv(parser)} {}
 
@@ -125,8 +133,8 @@ struct FixedMultivalueParser {
 	}
 
 private:
-	Solace::Vector<T>& _dest;
-	F				   _parseValue;
+	Container& _dest;
+	F		   _parseValue;
 };
 
 }  // End of namespace clime::extras

@@ -32,8 +32,12 @@
 #include <solace/utils.hpp>  // mv, fwd
 #include <solace/version.hpp>
 
+#include <array>
+#include <concepts>
 #include <initializer_list>
 #include <iosfwd>
+#include <ranges>
+#include <type_traits>
 
 
 namespace clime {
@@ -184,7 +188,7 @@ public:
 		match(Solace::Optional<Solace::StringView> const& value, Context const& c) const;
 
 		Solace::ArrayView<Solace::StringView const> names() const noexcept {
-			return Solace::arrayView(_names, _nNames);
+			return Solace::arrayView(_names.data(), _nNames);
 		}
 
 		Solace::StringView description() const noexcept { return _description; }
@@ -193,8 +197,8 @@ public:
 
 	private:
 		/// Names of the option, such as "v" and "verbose".
-		Solace::StringView		_names[MaxNames];
-		Solace::uint32			_nNames{0};
+		std::array<Solace::StringView, MaxNames> _names{};
+		Solace::uint32							 _nNames{0};
 
 		/// Human-readable description of the option.
 		Solace::StringView		_description;
@@ -463,6 +467,25 @@ public:
 	Parser& options(Option const (&value)[N]) & noexcept { return options(Solace::ArrayView<Option const>{value}); }
 	template <std::size_t N>
 	Parser&& options(Option const (&value)[N]) && noexcept { return Solace::mv(options(value)); }
+	template <std::ranges::contiguous_range R>
+		requires std::same_as<std::remove_cv_t<std::ranges::range_value_t<R>>, Option> &&
+				 (!std::same_as<std::remove_cvref_t<R>, Solace::ArrayView<Option const>>) &&
+				 (!std::is_array_v<std::remove_reference_t<R>>)
+	Parser& options(R const& value) & noexcept {
+		return options(Solace::arrayView(std::ranges::data(value), std::ranges::size(value)));
+	}
+	template <std::ranges::contiguous_range R>
+		requires std::same_as<std::remove_cv_t<std::ranges::range_value_t<R>>, Option> &&
+				 (!std::same_as<std::remove_cvref_t<R>, Solace::ArrayView<Option const>>) &&
+				 (!std::is_array_v<std::remove_reference_t<R>>)
+	Parser& options(R const&&) & = delete;
+	template <std::ranges::contiguous_range R>
+		requires std::same_as<std::remove_cv_t<std::ranges::range_value_t<R>>, Option> &&
+				 (!std::same_as<std::remove_cvref_t<R>, Solace::ArrayView<Option const>>) &&
+				 (!std::is_array_v<std::remove_reference_t<R>>)
+	Parser&& options(R const& value) && noexcept {
+		return Solace::mv(options(Solace::arrayView(std::ranges::data(value), std::ranges::size(value))));
+	}
 	/// A braced list is only valid till the end of the expression: use it to build a temporary parser.
 	Parser&& options(std::initializer_list<Option> value) && noexcept {
 		return Solace::mv(options(Solace::arrayView(value.begin(), value.end())));
@@ -484,6 +507,25 @@ public:
 	}
 	template <std::size_t N>
 	Parser&& arguments(Argument const (&value)[N]) && noexcept { return Solace::mv(arguments(value)); }
+	template <std::ranges::contiguous_range R>
+		requires std::same_as<std::remove_cv_t<std::ranges::range_value_t<R>>, Argument> &&
+				 (!std::same_as<std::remove_cvref_t<R>, Solace::ArrayView<Argument const>>) &&
+				 (!std::is_array_v<std::remove_reference_t<R>>)
+	Parser& arguments(R const& value) & noexcept {
+		return arguments(Solace::arrayView(std::ranges::data(value), std::ranges::size(value)));
+	}
+	template <std::ranges::contiguous_range R>
+		requires std::same_as<std::remove_cv_t<std::ranges::range_value_t<R>>, Argument> &&
+				 (!std::same_as<std::remove_cvref_t<R>, Solace::ArrayView<Argument const>>) &&
+				 (!std::is_array_v<std::remove_reference_t<R>>)
+	Parser& arguments(R const&&) & = delete;
+	template <std::ranges::contiguous_range R>
+		requires std::same_as<std::remove_cv_t<std::ranges::range_value_t<R>>, Argument> &&
+				 (!std::same_as<std::remove_cvref_t<R>, Solace::ArrayView<Argument const>>) &&
+				 (!std::is_array_v<std::remove_reference_t<R>>)
+	Parser&& arguments(R const& value) && noexcept {
+		return Solace::mv(arguments(Solace::arrayView(std::ranges::data(value), std::ranges::size(value))));
+	}
 	/// A braced list is only valid till the end of the expression: use it to build a temporary parser.
 	Parser&& arguments(std::initializer_list<Argument> value) && noexcept {
 		return Solace::mv(arguments(Solace::arrayView(value.begin(), value.end())));
@@ -505,6 +547,25 @@ public:
 	}
 	template <std::size_t N>
 	Parser&& commands(CommandEntry const (&value)[N]) && noexcept { return Solace::mv(commands(value)); }
+	template <std::ranges::contiguous_range R>
+		requires std::same_as<std::remove_cv_t<std::ranges::range_value_t<R>>, CommandEntry> &&
+				 (!std::same_as<std::remove_cvref_t<R>, Solace::ArrayView<CommandEntry const>>) &&
+				 (!std::is_array_v<std::remove_reference_t<R>>)
+	Parser& commands(R const& value) & noexcept {
+		return commands(Solace::arrayView(std::ranges::data(value), std::ranges::size(value)));
+	}
+	template <std::ranges::contiguous_range R>
+		requires std::same_as<std::remove_cv_t<std::ranges::range_value_t<R>>, CommandEntry> &&
+				 (!std::same_as<std::remove_cvref_t<R>, Solace::ArrayView<CommandEntry const>>) &&
+				 (!std::is_array_v<std::remove_reference_t<R>>)
+	Parser& commands(R const&&) & = delete;
+	template <std::ranges::contiguous_range R>
+		requires std::same_as<std::remove_cv_t<std::ranges::range_value_t<R>>, CommandEntry> &&
+				 (!std::same_as<std::remove_cvref_t<R>, Solace::ArrayView<CommandEntry const>>) &&
+				 (!std::is_array_v<std::remove_reference_t<R>>)
+	Parser&& commands(R const& value) && noexcept {
+		return Solace::mv(commands(Solace::arrayView(std::ranges::data(value), std::ranges::size(value))));
+	}
 	/// A braced list is only valid till the end of the expression: use it to build a temporary parser.
 	Parser&& commands(std::initializer_list<CommandEntry> value) && noexcept {
 		return Solace::mv(commands(Solace::arrayView(value.begin(), value.end())));

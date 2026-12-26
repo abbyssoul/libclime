@@ -17,6 +17,8 @@
 
 #include <solace/string.hpp>
 
+#include <utility>  // std::to_underlying
+
 using namespace Solace;
 using namespace clime;
 
@@ -37,25 +39,25 @@ struct ParserErrorDomain final : public ErrorDomain {
 	StringLiteral codeToMessage(ParserError code) const noexcept {
 		switch (code) {
 		case ParserError::NoError:				return "not an error";
-		case ParserError::InvalidNumberOfArgs:	return " invalid number of arguments";
-		case ParserError::ValueExpected:		return " value is expected";
-		case ParserError::UnexpectedValue:		return " unexpected value";
-		case ParserError::InvalidInput:			return " invalid input";
-		case ParserError::OptionParsing:		return " error parsing option value";
+		case ParserError::InvalidNumberOfArgs:	return "invalid number of arguments";
+		case ParserError::ValueExpected:		return "value is expected";
+		case ParserError::UnexpectedValue:		return "unexpected value";
+		case ParserError::InvalidInput:			return "invalid input";
+		case ParserError::OptionParsing:		return "error parsing option value";
 		}
 
 		return "unknown error";
 	}
 };
 
-ParserErrorDomain kParserErrorDomain{};
+ParserErrorDomain ParserErrorDomainInstance{};
 
-auto const rego_generic = registerErrorDomain(kParserErrorCatergory, kParserErrorDomain);
+auto const rego_generic = registerErrorDomain(ParserErrorCategory, ParserErrorDomainInstance);
 
 }  // namespace
 
 
 Error
 clime::makeParserError(ParserError errorCode, StringView tag) noexcept {
-	return Error{kParserErrorCatergory, static_cast<int>(errorCode), tag};
+	return Error{ParserErrorCategory, std::to_underlying(errorCode), tag};
 }

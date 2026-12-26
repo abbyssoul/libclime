@@ -18,9 +18,14 @@
 #include <textparse/parse.hpp>
 
 #include <solace/output_utils.hpp>
+#include <solace/vector.hpp>
+#if __has_include(<solace/inplaceVector.hpp>)
+#include <solace/inplaceVector.hpp>
+#endif
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstdlib>  // malloc, free
 #include <functional>  // std::ref
 #include <new>
@@ -200,3 +205,57 @@ TEST(TestNoAllocation, fixedListRollsBackOnlyTheFailedOccurrence) {
 	EXPECT_EQ(5, values[1]);
 	EXPECT_EQ(6, values[2]);
 }
+
+
+TEST(TestNoAllocation, contiguousRangeOptionsDoNotAllocate) {
+	int32	   count  = 0;
+	auto const before = allocationCount;
+	auto const opts	  = std::array<Parser::Option, 1>{{{{"n"}, "Count", &count}}};
+	auto	   parser = Parser{"app"};
+	parser.options(opts);
+	char const* argv[] = {"app", "-n", "42"};
+	auto const	res	   = parser.parse(arrayView(argv));
+	auto const	after  = allocationCount;
+
+	EXPECT_EQ(before, after);
+	ASSERT_TRUE(res.isOk());
+	EXPECT_EQ(42, count);
+}
+
+
+#if __has_include(<solace/inplaceVector.hpp>)
+TEST(TestNoAllocation, inplaceVectorCollectorNeedsNoMemoryManager) {
+	auto const before = allocationCount;
+	auto	   values = InplaceVector<int32, 3>{};
+	auto const sink	  = extras::FixedMultivalueParser{values, textparse::parseInt32};
+
+	auto options = InplaceVector<Parser::Option, 1>{};
+	ASSERT_TRUE(options.emplace_back(std::initializer_list<StringLiteral>{"n"}, "Numbers",
+									 Parser::ArgumentValue::Required, sink)
+					.isOk());
+
+	auto parser = Parser{"app"};
+	parser.options(options);
+
+	char const* bad[]	  = {"app", "-n=1", "-n=2,bad"};
+	char const* full[]	  = {"app", "-n=2,3,4"};
+	char const* good[]	  = {"app", "-n=", "-n=5,6"};
+	auto const	invalid	  = parser.parseDetailed(arrayView(bad));
+	auto const	overflow  = parser.parseDetailed(arrayView(full));
+	auto const	remaining = values.size();
+	auto const	success	  = parser.parse(arrayView(good));
+	auto const	after	  = allocationCount;
+
+	EXPECT_EQ(before, after);
+	ASSERT_TRUE(invalid.isError());
+	EXPECT_EQ(textparse::parseInt32("bad").getError(), invalid.getError().cause);
+	EXPECT_EQ(2U, invalid.getError().index);
+	EXPECT_TRUE(overflow.isError());
+	EXPECT_EQ(1U, remaining);
+	ASSERT_TRUE(success.isOk());
+	ASSERT_EQ(3U, values.size());
+	EXPECT_EQ(1, values[0]);
+	EXPECT_EQ(5, values[1]);
+	EXPECT_EQ(6, values[2]);
+}
+#endif

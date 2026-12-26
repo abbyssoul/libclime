@@ -73,18 +73,11 @@ void formatOption(std::ostream& output, char prefixChar, Parser::Option const& o
 
 
 void formatCommand(std::ostream& output, StringView name, Parser::Command const& cmd) {
-	output << "  "
-			  << name;
+	constexpr size_t NameColumnWidth = 16;
 
-	// Do what setw() was meant to do, but does not:
-	// << std::left << std::setw(16) << name << ' ';
-
-	if (name.size() < 16) {
-		pad(output, 16 - name.size());
-	}
-
-	output << cmd.description()
-		   << '\n';
+	output << "  " << name;
+	pad(output, (name.size() < NameColumnWidth) ? NameColumnWidth - name.size() : 1);
+	output << cmd.description() << '\n';
 }
 
 }  // namespace
@@ -128,6 +121,10 @@ HelpFormatter::operator() (std::ostream& output, StringView progname, Parser::Co
         }
     }
 
+	if (!output) {
+		return makeError(GenericError::IO, "HelpFormatter");
+	}
+
 	return Ok();
 }
 
@@ -135,7 +132,11 @@ HelpFormatter::operator() (std::ostream& output, StringView progname, Parser::Co
 
 Result<void, Error>
 VersionPrinter::operator() (std::ostream& output) const {
-    output << _canonicalAppName << " " << _version << std::endl;
+	output << _canonicalAppName << " " << _version << std::endl;
+	if (!output) {
+		return makeError(GenericError::IO, "VersionPrinter");
+	}
+
 	return Ok();
 }
 

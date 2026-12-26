@@ -1452,3 +1452,25 @@ TEST_F(TestCommandlineParser, customConversionErrorsPassThroughBothInterfaces) {
 	EXPECT_EQ(expected, parser.parse(arrayView(argv)).getError());
 	EXPECT_EQ(expected, parser.parseDetailed(arrayView(argv)).getError().cause);
 }
+
+
+TEST_F(TestCommandlineParser, longCommandNameStillHasSpaceBeforeDescription) {
+	auto					   output	  = std::ostringstream{};
+	auto					   parser	  = Parser{"App description"};
+	Parser::CommandEntry const commands[] = {
+		{"very_long_command", {"Does something", []() -> Result<void, Error> { return Ok(); }}},
+		Parser::printHelpCmd("demo", parser, output),
+	};
+	char const* argv[] = {"app", "help"};
+	auto const	action = parser.commands(commands).parse(arrayView(argv));
+	ASSERT_TRUE(action.isOk());
+	ASSERT_TRUE((*action)().isOk());
+	EXPECT_NE(std::string::npos, output.str().find("  very_long_command Does something\n"));
+}
+
+
+TEST_F(TestCommandlineParser, nullDestinationThrowsContractViolation) {
+	int32* nullInt = nullptr;
+	EXPECT_THROW((Parser::Option{{"n"}, "Count", nullInt}), std::exception);
+	EXPECT_THROW((Parser::Argument{"count", "Count", nullInt}), std::exception);
+}

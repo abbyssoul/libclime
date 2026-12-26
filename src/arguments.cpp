@@ -24,6 +24,8 @@
 
 #include <textparse/parse.hpp>
 
+#include <algorithm>
+
 
 using namespace Solace;
 using namespace clime;
@@ -119,100 +121,100 @@ Parser::Option::Option(std::initializer_list<StringLiteral> names,
 }
 
 Parser::Option::Option(std::initializer_list<StringLiteral> names, StringLiteral desc, StringView* dest)
-	: Option{names, desc, ArgumentValue::Required, StringViewWriter{dest}}
+	: Option{names, desc, ArgumentValue::Required, StringViewWriter{assertNotNull(dest)}}
 {}
 
 Parser::Option::Option(std::initializer_list<StringLiteral> names, StringLiteral desc, int8* dest)
-	: Option{names, desc, ArgumentValue::Required, ValueParser<int8>{dest}}
+	: Option{names, desc, ArgumentValue::Required, ValueParser<int8>{assertNotNull(dest)}}
 {}
 
 Parser::Option::Option(std::initializer_list<StringLiteral> names, StringLiteral desc, uint8* dest)
-	: Option{names, desc, ArgumentValue::Required, ValueParser<uint8>{dest}}
+	: Option{names, desc, ArgumentValue::Required, ValueParser<uint8>{assertNotNull(dest)}}
 {}
 
 Parser::Option::Option(std::initializer_list<StringLiteral> names, StringLiteral desc, int16* dest)
-	: Option{names, desc, ArgumentValue::Required, ValueParser<int16>{dest}}
+	: Option{names, desc, ArgumentValue::Required, ValueParser<int16>{assertNotNull(dest)}}
 {}
 
 Parser::Option::Option(std::initializer_list<StringLiteral> names, StringLiteral desc, uint16* dest)
-	: Option{names, desc, ArgumentValue::Required, ValueParser<uint16>{dest}}
+	: Option{names, desc, ArgumentValue::Required, ValueParser<uint16>{assertNotNull(dest)}}
 {}
 
 Parser::Option::Option(std::initializer_list<StringLiteral> names, StringLiteral desc, int32* dest)
-	: Option{names, desc, ArgumentValue::Required, ValueParser<int32>{dest}}
+	: Option{names, desc, ArgumentValue::Required, ValueParser<int32>{assertNotNull(dest)}}
 {}
 
 Parser::Option::Option(std::initializer_list<StringLiteral> names, StringLiteral desc, uint32* dest)
-	: Option{names, desc, ArgumentValue::Required, ValueParser<uint32>{dest}}
+	: Option{names, desc, ArgumentValue::Required, ValueParser<uint32>{assertNotNull(dest)}}
 {}
 
 Parser::Option::Option(std::initializer_list<StringLiteral> names, StringLiteral desc, int64* dest)
-	: Option{names, desc, ArgumentValue::Required, ValueParser<int64>{dest}}
+	: Option{names, desc, ArgumentValue::Required, ValueParser<int64>{assertNotNull(dest)}}
 {}
 
 Parser::Option::Option(std::initializer_list<StringLiteral> names, StringLiteral desc, uint64* dest)
-	: Option{names, desc, ArgumentValue::Required, ValueParser<uint64>{dest}}
+	: Option{names, desc, ArgumentValue::Required, ValueParser<uint64>{assertNotNull(dest)}}
 {}
 
 Parser::Option::Option(std::initializer_list<StringLiteral> names, StringLiteral desc, float32* dest)
-	: Option{names, desc, ArgumentValue::Required, ValueParser<float32>{dest}}
+	: Option{names, desc, ArgumentValue::Required, ValueParser<float32>{assertNotNull(dest)}}
 {}
 
 Parser::Option::Option(std::initializer_list<StringLiteral> names, StringLiteral desc, float64* dest)
-	: Option{names, desc, ArgumentValue::Required, ValueParser<float64>{dest}}
+	: Option{names, desc, ArgumentValue::Required, ValueParser<float64>{assertNotNull(dest)}}
 {}
 
 Parser::Option::Option(std::initializer_list<StringLiteral> names, StringLiteral desc, bool* dest)
-	: Option{names, desc, ArgumentValue::Optional, FlagParser{dest}}
+	: Option{names, desc, ArgumentValue::Optional, FlagParser{assertNotNull(dest)}}
 {}
 
 
 Parser::Argument::Argument(StringLiteral name, StringLiteral description, StringView* dest)
-	: Argument{name, description, StringViewWriter{dest}}
+	: Argument{name, description, StringViewWriter{assertNotNull(dest)}}
 {}
 
 Parser::Argument::Argument(StringLiteral name, StringLiteral description, int8* dest)
-	: Argument{name, description, ValueParser<int8>{dest}}
+	: Argument{name, description, ValueParser<int8>{assertNotNull(dest)}}
 {}
 
 Parser::Argument::Argument(StringLiteral name, StringLiteral description, uint8* dest)
-	: Argument{name, description, ValueParser<uint8>{dest}}
+	: Argument{name, description, ValueParser<uint8>{assertNotNull(dest)}}
 {}
 
 Parser::Argument::Argument(StringLiteral name, StringLiteral description, int16* dest)
-	: Argument{name, description, ValueParser<int16>{dest}}
+	: Argument{name, description, ValueParser<int16>{assertNotNull(dest)}}
 {}
 
 Parser::Argument::Argument(StringLiteral name, StringLiteral description, uint16* dest)
-	: Argument{name, description, ValueParser<uint16>{dest}}
+	: Argument{name, description, ValueParser<uint16>{assertNotNull(dest)}}
 {}
 
 Parser::Argument::Argument(StringLiteral name, StringLiteral description, int32* dest)
-	: Argument{name, description, ValueParser<int32>{dest}}
+	: Argument{name, description, ValueParser<int32>{assertNotNull(dest)}}
 {}
 
 Parser::Argument::Argument(StringLiteral name, StringLiteral description, uint32* dest)
-	: Argument{name, description, ValueParser<uint32>{dest}}
+	: Argument{name, description, ValueParser<uint32>{assertNotNull(dest)}}
 {}
 
 Parser::Argument::Argument(StringLiteral name, StringLiteral description, int64* dest)
-	: Argument{name, description, ValueParser<int64>{dest}}
+	: Argument{name, description, ValueParser<int64>{assertNotNull(dest)}}
 {}
 
 Parser::Argument::Argument(StringLiteral name, StringLiteral description, uint64* dest)
-	: Argument{name, description, ValueParser<uint64>{dest}}
+	: Argument{name, description, ValueParser<uint64>{assertNotNull(dest)}}
 {}
 
 Parser::Argument::Argument(StringLiteral name, StringLiteral description, float32* dest)
-	: Argument{name, description, ValueParser<float32>{dest}}
+	: Argument{name, description, ValueParser<float32>{assertNotNull(dest)}}
 {}
 
 Parser::Argument::Argument(StringLiteral name, StringLiteral description, float64* dest)
-	: Argument{name, description, ValueParser<float64>{dest}}
+	: Argument{name, description, ValueParser<float64>{assertNotNull(dest)}}
 {}
 
 Parser::Argument::Argument(StringLiteral name, StringLiteral description, bool* dest)
-	: Argument{name, description, ValueParser<bool>{dest}}
+	: Argument{name, description, ValueParser<bool>{assertNotNull(dest)}}
 {}
 
 
@@ -224,13 +226,7 @@ Parser::Argument::isTrailing() const noexcept {
 
 bool
 Parser::Option::isMatch(StringView name) const noexcept {
-	for (auto const& optName : names()) {
-		if (optName == name) {
-			return true;
-		}
-	}
-
-	return false;
+	return std::ranges::any_of(names(), [name](StringView optName) noexcept { return optName == name; });
 }
 
 

@@ -15,7 +15,7 @@ sed -n '/^```cpp$/,/^```$/p' README.md | sed '1d;$d' > "$work/example.cpp"
 sed -n '/^```cmake$/,/^```$/p' README.md | sed '1d;$d' > "$work/CMakeLists.txt"
 cd "$work"
 # shellcheck disable=SC2046
-c++ -std=c++17 example.cpp $(pkg-config --cflags --libs --static libclime) -o greet
+c++ -std=c++23 example.cpp $(pkg-config --cflags --libs --static libclime) -o greet
 test "$(./greet --name Ada)" = "Hello 'Ada'"
 cmake -S . -B consumer -DCMAKE_PREFIX_PATH="$work/moved;$deps" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=14
 cmake --build consumer

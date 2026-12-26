@@ -8,14 +8,14 @@ libclime
 [license-shield]: https://img.shields.io/badge/License-Apache%202.0-blue.svg
 [license-link]: https://opensource.org/licenses/Apache-2.0
 
-libclime is a C++17 command line parser for typed options, positional arguments and subcommands.
+libclime is a C++23 command line parser for typed options, positional arguments and subcommands.
 It borrows the caller's tables and writes values directly into caller-owned storage. Configuring and parsing
 use no heap allocations. Callbacks, printing and growing containers can allocate.
 
 ## Try it
 
-Use Git, a C++17 compiler, CMake, Ninja, Make and Conan 2. Run `conan profile detect` once if you
-have no default profile. The build uses [libsolace](https://github.com/abbyssoul/libsolace) 0.5.1 or
+Use Git, a C++23 compiler, CMake, Ninja, Make and Conan 2. Run `conan profile detect` once if you
+have no default profile. The build uses [libsolace](https://github.com/abbyssoul/libsolace) 0.5.2 or
 newer for storage and results, and [libtextparse](https://github.com/abbyssoul/libtextparse) for conversions.
 
 ```sh
@@ -93,7 +93,8 @@ and a named `Solace::Version` alive through version printing, including a later 
 The `help` command now takes `Parser::printHelpCmd(name, parser, output)`. Keep all three alive until invocation.
 
 For repeated comma-separated options, pass `clime::extras::FixedMultivalueParser{values, textparse::parseInt32}`
-as a required option callback. Supply a preallocated `Solace::Vector<Solace::int32>` named `values`.
+as a required option callback. Supply a `Solace::InplaceVector<Solace::int32, N>` (stack-allocated, no
+`MemoryManager`) or a preallocated `Solace::Vector<Solace::int32>` named `values`.
 The [allocating collector](examples/cli_multivalue.cpp) uses `std::vector` and is registered with `std::ref`.
 Both collectors roll back the current list on conversion failure. The fixed collector also rolls back on capacity
 exhaustion. An empty list adds nothing. New code can use `textparse::parse<T>` directly in custom callbacks.
@@ -102,7 +103,7 @@ exhaustion. An empty list adds nothing. New code can use `textparse::parse<T>` d
 
 Run these commands from the checkout. Use `DEPS_SOURCE=.. bash ci/export-deps.sh` to export your local
 siblings in place of the pinned commits. Re-export a sibling after editing it. Each Make invocation refreshes
-the dependency graph. CI exercises C++17, 20 and 23 on Linux, with additional macOS and experimental Windows builds.
+the dependency graph. CI exercises C++23 on Linux, with additional macOS and experimental Windows builds.
 
 ```sh
 conan create . --build=missing

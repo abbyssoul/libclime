@@ -29,5 +29,5 @@ export_dependency() {
     fi
 }
 
-export_dependency libsolace a5e9a338d2514abb9758bc522accf222bda3d277  # v0.5.1
-export_dependency libtextparse 511c593db083dc8e192c232de7bdca03e816f5ac
+export_dependency libsolace bc002cd34a39f4e9f9f6714efba8775e03205398
+export_dependency libtextparse 8ad0d999534ea8d1b5617d5a44a2ba42ec03e7d6
